@@ -42,6 +42,8 @@ public struct DisplayMode: Hashable, Sendable {
 
 public struct DisplayInfo: Equatable, Sendable {
     public let id: DisplayID
+    /// Names the physical display. Unlike `id`, it stays the same after sleep or replugging.
+    public let key: String
     public let name: String
     public let isBuiltIn: Bool
     public let isInMirrorSet: Bool
@@ -52,10 +54,11 @@ public struct DisplayInfo: Equatable, Sendable {
     public let mode: DisplayMode?
 
     public init(
-        id: DisplayID, name: String, isBuiltIn: Bool, isInMirrorSet: Bool, mirrorSource: DisplayID?,
+        id: DisplayID, key: String, name: String, isBuiltIn: Bool, isInMirrorSet: Bool, mirrorSource: DisplayID?,
         bounds: CGRect, sizeInMillimeters: CGSize, mode: DisplayMode?
     ) {
         self.id = id
+        self.key = key
         self.name = name
         self.isBuiltIn = isBuiltIn
         self.isInMirrorSet = isInMirrorSet

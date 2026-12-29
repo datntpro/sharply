@@ -8,7 +8,12 @@ final class FakeDisplaySystem: DisplaySystem {
 
     static let laptop: DisplayID = 1
     static let ultrawide: DisplayID = 3
+    /// The same monitor after macOS gave it a new number on replugging.
+    static let ultrawideReplugged: DisplayID = 4
+    static let secondMonitor: DisplayID = 5
     static let virtual: DisplayID = 9
+
+    static let ultrawideKey = "ultrawide"
 
     static let laptopMode = DisplayMode(id: 1, size: PixelSize(1512, 982), pixels: PixelSize(3024, 1964), refreshRate: 120)
     static let panelModes: [DisplayMode] = [180, 120, 60].enumerated().flatMap { index, rate in
@@ -31,6 +36,8 @@ final class FakeDisplaySystem: DisplaySystem {
     // Observations
     private(set) var changes: [DisplayChange] = []
     private(set) var spec: VirtualDisplaySpec?
+    /// How many times HiDPI was attempted.
+    private(set) var attempts = 0
 
     var connected: Set<DisplayID> = [laptop, ultrawide]
     var origins: [DisplayID: CGPoint] = [laptop: .zero, ultrawide: CGPoint(x: 1512, y: 0)]
@@ -42,7 +49,7 @@ final class FakeDisplaySystem: DisplaySystem {
             let mode = current[id]
             let shape = mirror[id].flatMap { current[$0] } ?? mode
             return DisplayInfo(
-                id: id, name: id == Self.laptop ? "Laptop" : id == Self.virtual ? "Sharply HiDPI" : "Ultrawide",
+                id: id, key: Self.key(id), name: id == Self.laptop ? "Laptop" : id == Self.virtual ? "Sharply HiDPI" : "Ultrawide",
                 isBuiltIn: id == Self.laptop,
                 isInMirrorSet: mirror[id] != nil || mirror.values.contains(id),
                 mirrorSource: mirror[id],
@@ -53,10 +60,28 @@ final class FakeDisplaySystem: DisplaySystem {
         }
     }
 
+    private static func key(_ id: DisplayID) -> String {
+        id == ultrawide || id == ultrawideReplugged ? ultrawideKey : "display-\(id)"
+    }
+
+    func unplugUltrawide() {
+        for id in [Self.ultrawide, Self.ultrawideReplugged] {
+            connected.remove(id)
+            current[id] = nil
+            mirror[id] = nil
+        }
+    }
+
+    func plug(_ id: DisplayID) {
+        connected.insert(id)
+        current[id] = Self.panelModes[0]
+        origins[id] = CGPoint(x: 1512, y: 0)
+    }
+
     func modes(of display: DisplayID) -> [DisplayMode] {
         switch display {
         case Self.laptop: return [Self.laptopMode]
-        case Self.ultrawide: return Self.panelModes
+        case Self.ultrawide, Self.ultrawideReplugged, Self.secondMonitor: return Self.panelModes
         default:
             guard let spec else { return [] }
             let plain = DisplayMode(id: 1, size: spec.size, pixels: spec.size, refreshRate: spec.refreshRate)
@@ -66,6 +91,7 @@ final class FakeDisplaySystem: DisplaySystem {
     }
 
     func createVirtualDisplay(_ spec: VirtualDisplaySpec) throws -> DisplayID {
+        attempts += 1
         if virtualRefuses { throw Refused() }
         self.spec = spec
         connected.insert(Self.virtual)

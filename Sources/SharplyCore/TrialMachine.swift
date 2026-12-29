@@ -18,6 +18,8 @@ public struct TrialMachine: Sendable {
     public enum Event: Equatable, Sendable {
         case start
         case applied
+        /// Like `applied`, for a setup the user has kept before: no countdown.
+        case appliedTrusted
         case applyFailed(String)
         case tick
         case keep
@@ -48,12 +50,17 @@ public struct TrialMachine: Sendable {
         case (.applying, .applied):
             state = .confirming(deadline: now + Self.countdown)
             return nil
+        case (.applying, .appliedTrusted):
+            state = .kept
+            return nil
         case (.applying, .applyFailed(let reason)):
             return restore(reason)
 
         case (.confirming(let deadline), .tick) where now >= deadline,
              (.confirming(let deadline), .keep) where now >= deadline:
-            return restore("Hết 15 giây chưa bấm Giữ nên đã trả lại như cũ.")
+            return restore(tr(
+                "Hết 15 giây chưa bấm Giữ nên đã trả lại như cũ.",
+                "Keep was not pressed within 15 seconds, so the display went back."))
         case (.confirming, .keep):
             state = .kept
             return nil
@@ -61,7 +68,9 @@ public struct TrialMachine: Sendable {
         case (.confirming, .revert), (.kept, .revert), (.stuck, .revert):
             return restore(nil)
         case (.confirming, .displayLost), (.kept, .displayLost):
-            return restore("Màn hình bị ngắt hoặc cấu hình bị đổi từ bên ngoài nên đã tắt bản thử.")
+            return restore(tr(
+                "Màn hình bị ngắt hoặc cấu hình bị đổi từ bên ngoài nên đã tắt HiDPI.",
+                "The display was disconnected or changed by something else, so HiDPI was turned off."))
 
         case (.restoring, .restored):
             state = .idle
@@ -75,6 +84,8 @@ public struct TrialMachine: Sendable {
             return nil
         }
     }
+
+    public mutating func clearMessage() { message = nil }
 
     public func secondsLeft(now: TimeInterval) -> Int? {
         guard case .confirming(let deadline) = state else { return nil }

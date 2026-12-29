@@ -6,7 +6,7 @@ import VirtualDisplayBridge
 struct DisplayConfigurationError: LocalizedError {
     let step: String
     let code: CGError
-    var errorDescription: String? { "macOS từ chối \(step) (mã lỗi \(code.rawValue))." }
+    var errorDescription: String? { tr("macOS từ chối \(step) (mã lỗi \(code.rawValue)).", "macOS refused to \(step) (error \(code.rawValue)).") }
 }
 
 /// The real display system. Reading is free of side effects; only `apply` and
@@ -30,7 +30,8 @@ final class CGDisplaySystem: DisplaySystem {
             let source = CGDisplayMirrorsDisplay(id)
             return DisplayInfo(
                 id: id,
-                name: names[id] ?? "Màn hình \(id)",
+                key: Self.key(of: id),
+                name: names[id] ?? tr("Màn hình \(id)", "Display \(id)"),
                 isBuiltIn: CGDisplayIsBuiltin(id) != 0,
                 isInMirrorSet: CGDisplayIsInMirrorSet(id) != 0,
                 mirrorSource: source == kCGNullDirectDisplay ? nil : source,
@@ -67,8 +68,8 @@ final class CGDisplaySystem: DisplaySystem {
 
     func apply(_ changes: [DisplayChange]) throws {
         var config: CGDisplayConfigRef?
-        try check(CGBeginDisplayConfiguration(&config), "mở cấu hình màn hình")
-        guard let config else { throw DisplayConfigurationError(step: "mở cấu hình màn hình", code: .failure) }
+        try check(CGBeginDisplayConfiguration(&config), tr("mở cấu hình màn hình", "open the display configuration"))
+        guard let config else { throw DisplayConfigurationError(step: tr("mở cấu hình màn hình", "open the display configuration"), code: .failure) }
         do {
             for change in changes { try add(change, to: config) }
         } catch {
@@ -76,7 +77,7 @@ final class CGDisplaySystem: DisplaySystem {
             throw error
         }
         // App-only: macOS drops the change by itself when this process ends, cleanly or not.
-        try check(CGCompleteDisplayConfiguration(config, .forAppOnly), "áp dụng cấu hình màn hình")
+        try check(CGCompleteDisplayConfiguration(config, .forAppOnly), tr("áp dụng cấu hình màn hình", "apply the display configuration"))
     }
 
     private func add(_ change: DisplayChange, to config: CGDisplayConfigRef) throws {
@@ -84,17 +85,17 @@ final class CGDisplaySystem: DisplaySystem {
         case .setMode(let id, let mode):
             try refuseBuiltIn(id)
             guard let object = modeObjects[mode] else {
-                throw DisplayConfigurationError(step: "chọn chế độ màn hình", code: .illegalArgument)
+                throw DisplayConfigurationError(step: tr("chọn chế độ màn hình", "select the display mode"), code: .illegalArgument)
             }
-            try check(CGConfigureDisplayWithDisplayMode(config, id, object, nil), "đổi chế độ màn hình")
+            try check(CGConfigureDisplayWithDisplayMode(config, id, object, nil), tr("đổi chế độ màn hình", "change the display mode"))
         case .mirror(let id, let source):
             try refuseBuiltIn(id)
-            try check(CGConfigureDisplayMirrorOfDisplay(config, id, source), "nhân bản màn hình")
+            try check(CGConfigureDisplayMirrorOfDisplay(config, id, source), tr("nhân bản màn hình", "mirror the display"))
         case .stopMirroring(let id):
             try refuseBuiltIn(id)
-            try check(CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay), "tắt nhân bản")
+            try check(CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay), tr("tắt nhân bản", "stop mirroring"))
         case .move(let id, let x, let y):
-            try check(CGConfigureDisplayOrigin(config, id, Int32(x), Int32(y)), "đặt lại vị trí màn hình")
+            try check(CGConfigureDisplayOrigin(config, id, Int32(x), Int32(y)), tr("đặt lại vị trí màn hình", "move the display"))
         }
     }
 
@@ -104,6 +105,14 @@ final class CGDisplaySystem: DisplaySystem {
 
     private func check(_ code: CGError, _ step: String) throws {
         if code != .success { throw DisplayConfigurationError(step: step, code: code) }
+    }
+
+    /// Built by macOS from the monitor's own identity. Kept only in this Mac's settings, never shown.
+    private static func key(of id: DisplayID) -> String {
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
+            return CFUUIDCreateString(nil, uuid) as String
+        }
+        return "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(CGDisplayUnitNumber(id))"
     }
 
     private func remember(_ mode: CGDisplayMode) -> DisplayMode {

@@ -23,6 +23,22 @@ final class ModeSelectionTests: XCTestCase {
         }
     }
 
+    func testSliderHasEveryRecommendedSizeInOrder() {
+        let sizes = ModeSelection.sliderSizes(for: panel)
+        XCTAssertEqual(sizes.first, PixelSize(1720, 720))
+        XCTAssertEqual(sizes.last, panel)
+        XCTAssertEqual(sizes, sizes.sorted { $0.width < $1.width })
+        XCTAssertTrue(Set(ModeSelection.sizes(for: panel)).isSubset(of: sizes))
+        for panel in [panel, PixelSize(2560, 1440), PixelSize(3840, 2160), PixelSize(1920, 1080), PixelSize(1280, 800)] {
+            let sizes = ModeSelection.sliderSizes(for: panel)
+            XCTAssertGreaterThan(sizes.count, 3)
+            for size in sizes {
+                XCTAssertEqual([size.width % 4, size.height % 4], [0, 0])
+                XCTAssertGreaterThanOrEqual(size.height, 600)
+            }
+        }
+    }
+
     func testPanelSizePrefersNativeOverLargerModes() {
         let bigger = DisplayMode(id: 99, size: PixelSize(3840, 2160), pixels: PixelSize(3840, 2160), refreshRate: 60)
         XCTAssertEqual(ModeSelection.panelSize(in: modes + [bigger]), panel)
@@ -61,6 +77,7 @@ final class ModeSelectionTests: XCTestCase {
     func testRateLabel() {
         XCTAssertEqual(ModeSelection.rateLabel(180), "180 Hz")
         XCTAssertEqual(ModeSelection.rateLabel(59.94), "59.94 Hz")
-        XCTAssertEqual(ModeSelection.rateLabel(0), "không rõ Hz")
+        Language.$override.withValue(.vietnamese) { XCTAssertEqual(ModeSelection.rateLabel(0), "không rõ Hz") }
+        Language.$override.withValue(.english) { XCTAssertEqual(ModeSelection.rateLabel(0), "unknown Hz") }
     }
 }

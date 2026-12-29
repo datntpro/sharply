@@ -11,14 +11,23 @@ public enum MirrorError: Error, Equatable {
 
     public var message: String {
         switch self {
-        case .displayGone: "Không còn thấy màn hình đã chọn."
-        case .builtInDisplay: "Sharply không thay đổi màn hình tích hợp."
-        case .alreadyMirrored: "Màn hình này đang nằm trong một nhóm nhân bản khác. Hãy tắt nhân bản trước."
-        case .noPanelMode: "Không đọc được chế độ gốc của màn hình."
+        case .displayGone:
+            tr("Không còn thấy màn hình đã chọn.", "The selected display is gone.")
+        case .builtInDisplay:
+            tr("Sharply không thay đổi màn hình tích hợp.", "Sharply does not change the built-in display.")
+        case .alreadyMirrored:
+            tr("Màn hình này đang nằm trong một nhóm nhân bản khác. Hãy tắt nhân bản trước.",
+               "This display is already part of a mirror set. Turn mirroring off first.")
+        case .noPanelMode:
+            tr("Không đọc được chế độ gốc của màn hình.", "The display's native mode could not be read.")
         case .frameUnavailable(let frame, let rate):
-            "macOS không cho khung \(frame.label) ở \(ModeSelection.rateLabel(rate)). Hãy thử cỡ nhỏ hơn hoặc tần số thấp hơn."
-        case .mirrorNotApplied: "macOS không nhân bản được màn ảo sang màn thật."
-        case .notRestored: "Chưa xác nhận được màn hình đã về như cũ. Sharply sẽ tự thoát sau 20 giây để macOS trả lại."
+            tr("macOS không cho khung \(frame.label) ở \(ModeSelection.rateLabel(rate)). Hãy thử cỡ nhỏ hơn hoặc tần số thấp hơn.",
+               "macOS does not allow a \(frame.label) frame at \(ModeSelection.rateLabel(rate)). Try a smaller size or a lower rate.")
+        case .mirrorNotApplied:
+            tr("macOS không nhân bản được màn ảo sang màn thật.", "macOS could not mirror the virtual display to the monitor.")
+        case .notRestored:
+            tr("Chưa xác nhận được màn hình đã về như cũ. Sharply sẽ thử lại, nếu vẫn không được thì tự thoát để macOS trả lại.",
+               "Sharply could not confirm that the display is back to normal. It will try again, then quit so macOS puts it back.")
         }
     }
 }

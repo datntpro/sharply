@@ -22,6 +22,18 @@ public enum ModeSelection {
         }
     }
 
+    /// Every stop of the size slider, smallest first: the sizes above plus 5% steps down to half the panel.
+    /// Very small desktops are left out because windows no longer fit on them.
+    public static func sliderSizes(for panel: PixelSize) -> [PixelSize] {
+        let steps = (10...20).map { step in
+            PixelSize(panel.width * step / 20 / 4 * 4, panel.height * step / 20 / 4 * 4)
+        }
+        let shortest = min(720, panel.height * 3 / 4)
+        return Set(steps + sizes(for: panel))
+            .filter { $0.height >= shortest }
+            .sorted { $0.width < $1.width }
+    }
+
     /// Refresh rates the panel offers at its native size, fastest first.
     public static func refreshRates(in modes: [DisplayMode], panel: PixelSize) -> [Double] {
         let rates = modes
@@ -49,7 +61,7 @@ public enum ModeSelection {
     }
 
     public static func rateLabel(_ rate: Double) -> String {
-        guard rate > 0 else { return "không rõ Hz" }
+        guard rate > 0 else { return tr("không rõ Hz", "unknown Hz") }
         return abs(rate - rate.rounded()) < 0.005 ? "\(Int(rate.rounded())) Hz" : String(format: "%.2f Hz", rate)
     }
 

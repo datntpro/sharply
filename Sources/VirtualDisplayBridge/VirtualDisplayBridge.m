@@ -43,6 +43,12 @@ static NSError *SHError(NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey : message}];
 }
 
+static NSString *SHText(NSString *vietnamese, NSString *english) {
+    NSString *language = [NSBundle preferredLocalizationsFromArray:@[ @"en", @"vi" ]
+                                                    forPreferences:NSLocale.preferredLanguages].firstObject;
+    return [language isEqualToString:@"vi"] ? vietnamese : english;
+}
+
 static NSString *SHMissingPart(void) {
     NSDictionary<NSString *, NSArray<NSString *> *> *needed = @{
         kDisplay : @[ @"initWithDescriptor:", @"applySettings:", @"displayID" ],
@@ -106,15 +112,17 @@ static id<SHSettings> SHMakeSettings(uint32_t width, uint32_t height, double ref
 + (NSString *)unavailableReason {
     NSString *missing = SHMissingPart();
     if (missing != nil) {
-        return [NSString stringWithFormat:@"Bản macOS này thiếu %@ nên không tạo được màn ảo.", missing];
+        return [NSString stringWithFormat:SHText(@"Bản macOS này thiếu %@ nên không tạo được màn ảo.",
+                                                 @"This macOS version lacks %@, so HiDPI is unavailable."), missing];
     }
     @try {
         if (SHMakeDescriptor(@"Sharply", 1280, 720, CGSizeMake(600, 340)) == nil ||
             SHMakeSettings(1280, 720, 60) == nil) {
-            return @"macOS không cho tạo cấu hình màn ảo.";
+            return SHText(@"macOS không cho tạo cấu hình màn ảo.", @"macOS refused the virtual display setup.");
         }
     } @catch (NSException *exception) {
-        return [NSString stringWithFormat:@"macOS báo lỗi khi tạo cấu hình màn ảo: %@", exception.name];
+        return [NSString stringWithFormat:SHText(@"macOS báo lỗi khi tạo cấu hình màn ảo: %@",
+                                                 @"macOS failed to prepare the virtual display: %@"), exception.name];
     }
     return nil;
 }
@@ -135,17 +143,19 @@ static id<SHSettings> SHMakeSettings(uint32_t width, uint32_t height, double ref
                 id descriptor = SHMakeDescriptor(name, width, height, sizeInMillimeters);
                 id display = [(id<SHDisplay>)[NSClassFromString(kDisplay) alloc] initWithDescriptor:descriptor];
                 if (display == nil) {
-                    problem = @"macOS từ chối tạo màn ảo.";
+                    problem = SHText(@"macOS từ chối tạo màn ảo.", @"macOS refused to create the virtual display.");
                 } else if (![(id<SHDisplay>)display applySettings:SHMakeSettings(width, height, refreshRate)]) {
-                    problem = @"macOS từ chối cỡ hoặc tần số quét của màn ảo.";
+                    problem = SHText(@"macOS từ chối cỡ hoặc tần số quét của màn ảo.",
+                                     @"macOS refused this size or refresh rate.");
                 } else if ([(id<SHDisplay>)display displayID] == kCGNullDirectDisplay) {
-                    problem = @"macOS không cấp số hiệu cho màn ảo.";
+                    problem = SHText(@"macOS không cấp số hiệu cho màn ảo.", @"macOS gave the virtual display no number.");
                 } else {
                     _display = display;
                 }
             }
         } @catch (NSException *exception) {
-            problem = [NSString stringWithFormat:@"macOS báo lỗi khi tạo màn ảo: %@", exception.name];
+            problem = [NSString stringWithFormat:SHText(@"macOS báo lỗi khi tạo màn ảo: %@",
+                                                        @"macOS failed to create the virtual display: %@"), exception.name];
         }
     }
     if (problem != nil) {
