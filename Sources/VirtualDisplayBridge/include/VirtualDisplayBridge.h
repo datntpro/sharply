@@ -19,6 +19,10 @@ NS_SWIFT_UI_ACTOR
                                height:(uint32_t)height
                           refreshRate:(double)refreshRate
                     sizeInMillimeters:(CGSize)sizeInMillimeters
+                                  red:(CGPoint)red
+                                green:(CGPoint)green
+                                 blue:(CGPoint)blue
+                                white:(CGPoint)white
                                 error:(NSError **)error NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 

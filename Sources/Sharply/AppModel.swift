@@ -22,10 +22,17 @@ final class AppModel {
         var rescue: Duration = .seconds(5)
         /// Between two looks at whether macOS has finished a change.
         var poll: Duration = .milliseconds(100)
+        /// How long a slider rests before its value is saved.
+        var saving: Duration = .milliseconds(500)
         var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     }
 
     private enum Origin { case user, automatic, previous }
+
+    private struct Setup {
+        let display: DisplayInfo
+        let config: HiDPIConfig
+    }
 
     private struct Request {
         let display: DisplayInfo
@@ -33,8 +40,8 @@ final class AppModel {
         let origin: Origin
         /// Kept before on this display, so no countdown.
         let isTrusted: Bool
-        /// What to go back to if this one is not kept.
-        var previous: HiDPIConfig?
+        /// What to go back to if this one is not kept, possibly on another display.
+        var previous: Setup?
     }
 
     private struct Options {
@@ -85,6 +92,7 @@ final class AppModel {
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var menuIsOpen = false
+    @ObservationIgnored private var dimSaving: Task<Void, Never>?
 
     @ObservationIgnored private var options: [String: Options] = [:]
     @ObservationIgnored private var optionsKey: String?
@@ -247,7 +255,9 @@ final class AppModel {
 
     func forget(_ key: String) {
         guard key != activeKey else { return }
+        dimLevels[key] = nil
         store.update { $0.displays[key] = nil }
+        showDimming()
     }
 
     /// The user has read the warning about another display app and leaves things as they are.
@@ -268,6 +278,22 @@ final class AppModel {
             let level = Dimming.clamp(newValue)
             dimLevels[selected.key] = level > 0 ? level : nil
             showDimming()
+            // A drag passes many levels; only where it ends is worth writing down.
+            dimSaving?.cancel()
+            dimSaving = Task { [weak self, timing] in
+                try? await Task.sleep(for: timing.saving)
+                if !Task.isCancelled { self?.saveDimming() }
+            }
+        }
+    }
+
+    /// Also called when the app quits, in case the last change is still waiting.
+    func saveDimming() {
+        guard let saving = dimSaving else { return }
+        saving.cancel()
+        dimSaving = nil
+        for display in externals where store.profile(display.key)?.dimming != dimLevels[display.key] {
+            store.updateProfile(of: display) { $0.dimming = dimLevels[display.key] }
         }
     }
 
@@ -298,6 +324,8 @@ final class AppModel {
                 "Sharply closed unexpectedly last time while HiDPI was on, so it stays off now. Turn it on in the menu when you like."))
         }
         if skip || isSkipKeyHeld() { return pauseReapply() }
+        dimLevels = store.settings.displays.compactMapValues(\.dimming)
+        showDimming()
         isReapplyPaused = false
         planReapply(after: timing.settle)
     }
@@ -430,7 +458,7 @@ final class AppModel {
             isTrusted: store.profile(display.key)?.trusted.contains(config) ?? false)
         guard state == .kept else { return begin(request) }
         // Only one setup can run at a time, so the old one is taken down first.
-        if current?.display.key == display.key { request.previous = current?.config }
+        request.previous = current.map { Setup(display: $0.display, config: $0.config) }
         next = request
         send(.revert)
     }
@@ -457,8 +485,8 @@ final class AppModel {
     }
 
     private func goBackToPrevious() {
-        guard state == .restoring, let current, let previous = current.previous else { return }
-        next = Request(display: current.display, config: previous, origin: .previous, isTrusted: true)
+        guard state == .restoring, let previous = current?.previous else { return }
+        next = Request(display: previous.display, config: previous.config, origin: .previous, isTrusted: true)
     }
 
     private func lost() {

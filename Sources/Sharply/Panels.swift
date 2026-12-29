@@ -23,10 +23,10 @@ final class Panels {
     }
 
     /// A short message that goes away by itself.
-    func show(news: String) {
+    func show(news: String, for duration: Duration = .seconds(6)) {
         present(atTop: true) { NewsView(text: news) }
         hiding = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: duration)
             if !Task.isCancelled { self?.hide() }
         }
     }

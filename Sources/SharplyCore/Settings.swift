@@ -27,6 +27,8 @@ public struct DisplayProfile: Codable, Equatable, Sendable {
     /// Every setup the user has kept on this display.
     public var trusted: Set<HiDPIConfig> = []
     public var favorites: [HiDPIConfig] = []
+    /// Extra software dimming. Nil means none.
+    public var dimming: Double?
 
     public static let favoriteLimit = 8
 
@@ -45,6 +47,7 @@ public struct DisplayProfile: Codable, Equatable, Sendable {
         isOn = values.lenient(Bool.self, .isOn) ?? false
         trusted = Set(values.lenient([Lenient<HiDPIConfig>].self, .trusted)?.compactMap(\.value) ?? [])
         favorites = values.lenient([Lenient<HiDPIConfig>].self, .favorites)?.compactMap(\.value) ?? []
+        dimming = values.lenient(Double.self, .dimming).map(Dimming.clamp)
     }
 
     /// Returns false when the list is full.

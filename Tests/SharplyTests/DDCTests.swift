@@ -214,4 +214,31 @@ final class DDCTests: XCTestCase {
         XCTAssertNil(controls.pendingInput)
         XCTAssertEqual(controls.status, .unknown)
     }
+
+    func testSteppingWithoutOpeningTheMenu() async {
+        let monitor = FakeMonitor()
+        let controls = makeControls(monitor)
+        let display = display
+        let presses = (0..<2).map { _ in Task { @MainActor in await controls.step(.brightness, by: 0.1, on: display) } }
+        var results: [Double] = []
+        for press in presses { if let value = await press.value { results.append(value) } }
+        XCTAssertEqual(results.count, 2, "quick presses share one reading")
+        XCTAssertEqual(results.max() ?? 0, 0.9, accuracy: 0.001)
+        await controls.writing?.value
+        XCTAssertEqual(monitor.values[0x10]?.current, 90)
+        let top = await controls.step(.brightness, by: 0.5, on: display)
+        XCTAssertEqual(top, 1)
+        await controls.writing?.value
+    }
+
+    func testSteppingWhatTheMonitorLacks() async {
+        let monitor = FakeMonitor()
+        monitor.values[0x62] = nil
+        let volume = await makeControls(monitor).step(.volume, by: 0.1, on: display)
+        XCTAssertNil(volume)
+        let silent = await makeControls(nil).step(.brightness, by: 0.1, on: display)
+        XCTAssertNil(silent)
+        let nothing = await makeControls(monitor).step(.brightness, by: 0.1, on: nil)
+        XCTAssertNil(nothing)
+    }
 }

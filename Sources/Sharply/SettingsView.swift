@@ -151,6 +151,10 @@ private struct ShortcutRow: View {
         case .toggle: tr("Bật hoặc tắt HiDPI", "Turn HiDPI on or off")
         case .nextFavorite: tr("Cỡ yêu thích kế tiếp", "Next favorite size")
         case .previousFavorite: tr("Cỡ yêu thích trước đó", "Previous favorite size")
+        case .brighter: tr("Tăng độ sáng màn ngoài", "Monitor brightness up")
+        case .darker: tr("Giảm độ sáng màn ngoài", "Monitor brightness down")
+        case .louder: tr("Tăng âm lượng màn ngoài", "Monitor volume up")
+        case .quieter: tr("Giảm âm lượng màn ngoài", "Monitor volume down")
         }
     }
 }

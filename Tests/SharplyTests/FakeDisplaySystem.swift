@@ -122,6 +122,9 @@ final class FakeDisplaySystem: DisplaySystem {
         }
     }
 
+    var colors: ColorPrimaries?
+    func colors(of display: DisplayID) -> ColorPrimaries? { display == Self.ultrawide ? colors : nil }
+
     func createVirtualDisplay(_ spec: VirtualDisplaySpec) throws -> DisplayID {
         attempts += 1
         if virtualRefuses { throw Refused() }
