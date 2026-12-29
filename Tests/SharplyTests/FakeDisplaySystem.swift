@@ -30,7 +30,6 @@ final class FakeDisplaySystem: DisplaySystem {
     var refuseEverything = false
     var refuseMoves = false
     var virtualRefuses = false
-    var rateAfterMirroring: Double?
     var laptopShiftsOnMirror = false
     var virtualNeverLeaves = false
 
@@ -44,6 +43,7 @@ final class FakeDisplaySystem: DisplaySystem {
     var origins: [DisplayID: CGPoint] = [laptop: .zero, ultrawide: CGPoint(x: 1512, y: 0)]
     var current: [DisplayID: DisplayMode] = [laptop: laptopMode, ultrawide: panelModes[0]]
     var mirror: [DisplayID: DisplayID] = [:]
+    private var modeBeforeMirroring: [DisplayID: DisplayMode] = [:]
 
     /// Like macOS, always keeps one display at 0,0. A display that is alone can therefore be nowhere else.
     private func settleOrigins() {
@@ -104,12 +104,21 @@ final class FakeDisplaySystem: DisplaySystem {
     func modes(of display: DisplayID) -> [DisplayMode] {
         switch display {
         case Self.laptop: return [Self.laptopMode]
-        case Self.ultrawide, Self.ultrawideReplugged, Self.secondMonitor: return Self.panelModes
+        case Self.ultrawide, Self.ultrawideReplugged, Self.secondMonitor:
+            return Self.panelModes + (mirror[display] == nil ? [] : mirroredModes)
         default:
             guard let spec else { return [] }
             let plain = DisplayMode(id: 1, size: spec.size, pixels: spec.size, refreshRate: spec.refreshRate)
             let sharp = DisplayMode(id: 2, size: spec.size, pixels: spec.size.doubled, refreshRate: spec.refreshRate)
             return offersHiDPI ? [plain, sharp] : [plain]
+        }
+    }
+
+    /// Like macOS, a mirroring monitor also offers its source's frame, scaled down to the panel.
+    var mirroredModes: [DisplayMode] {
+        guard let spec else { return [] }
+        return [180, 120, 60].enumerated().map { index, rate in
+            DisplayMode(id: Int32(230 + index), size: spec.size, pixels: spec.size.doubled, refreshRate: rate)
         }
     }
 
@@ -124,7 +133,10 @@ final class FakeDisplaySystem: DisplaySystem {
 
     func destroyVirtualDisplay() {
         if virtualNeverLeaves { return }
-        for (id, source) in mirror where source == Self.virtual { origins[id] = origins[source] }
+        for (id, source) in mirror where source == Self.virtual {
+            origins[id] = origins[source]
+            current[id] = modeBeforeMirroring[id]
+        }
         connected.remove(Self.virtual)
         mirror = mirror.filter { $0.value != Self.virtual }
     }
@@ -136,18 +148,19 @@ final class FakeDisplaySystem: DisplaySystem {
         if refuseMoves, changes.contains(where: { if case .move = $0 { true } else { false } }) { throw Refused() }
         for change in changes {
             switch change {
-            case .setMode(let id, let mode): current[id] = mode
+            case .setMode(let id, let mode):
+                // Like macOS, ignores rate changes on a monitor that is already mirroring.
+                if mirror[id] == nil || !mode.isHiDPI { current[id] = mode }
             case .mirror(let id, let source):
                 if refuseMirror { throw Refused() }
                 mirror[id] = source
-                if let rate = rateAfterMirroring {
-                    current[id] = Self.panelModes.first { !$0.isHiDPI && $0.refreshRate == rate }
-                }
+                modeBeforeMirroring[id] = current[id]
+                current[id] = mirroredModes.first { $0.refreshRate == current[id]?.refreshRate } ?? current[id]
                 if laptopShiftsOnMirror { origins[Self.laptop] = CGPoint(x: -900, y: 0) }
             case .stopMirroring(let id):
                 // The display reappears where its picture was.
                 if let source = mirror[id] { origins[id] = origins[source] }
-                mirror[id] = nil
+                if mirror.removeValue(forKey: id) != nil { current[id] = modeBeforeMirroring[id] }
             case .move(let id, let x, let y): origins[id] = CGPoint(x: x, y: y)
             }
         }

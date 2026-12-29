@@ -38,16 +38,25 @@ final class MirrorSessionTests: XCTestCase {
         system.current[FakeDisplaySystem.ultrawide] = FakeDisplaySystem.panelModes[4] // 1720x720 HiDPI, 120 Hz
         let start = system.displays()
         try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
-        XCTAssertEqual(system.current[FakeDisplaySystem.ultrawide], FakeDisplaySystem.panelModes[0])
         try await session.disable()
         XCTAssertEqual(system.displays(), start)
     }
 
-    func testRaisesThePanelRateIfMacOSLoweredIt() async throws {
-        let (system, session) = make()
-        system.rateAfterMirroring = 60
-        try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
-        XCTAssertEqual(system.current[FakeDisplaySystem.ultrawide]?.refreshRate, 180)
+    /// With any other frame the pointer only shows in part of the picture.
+    func testMonitorKeepsTheSameFrameAsTheVirtualDisplay() async throws {
+        for rate in [180.0, 60] {
+            for size in ModeSelection.sliderSizes(for: PixelSize(3440, 1440)) {
+                let (system, session) = make()
+                let start = system.displays()
+                try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: rate)
+                let monitor = try XCTUnwrap(system.current[FakeDisplaySystem.ultrawide])
+                XCTAssertEqual(monitor.pixels, system.current[FakeDisplaySystem.virtual]?.pixels)
+                XCTAssertEqual(monitor.size, size)
+                XCTAssertEqual(monitor.refreshRate, rate)
+                try await session.disable()
+                XCTAssertEqual(system.displays(), start)
+            }
+        }
     }
 
     func testRefusesBuiltInMissingAndMirroredDisplays() async {

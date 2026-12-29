@@ -59,13 +59,20 @@ public final class MirrorSession {
         guard !target.isBuiltIn else { throw MirrorError.builtInDisplay }
         guard !target.isInMirrorSet, target.mirrorSource == nil else { throw MirrorError.alreadyMirrored }
         let targetModes = system.modes(of: id)
-        guard target.mode != nil,
+        guard let targetMode = target.mode,
               let panel = ModeSelection.panelSize(in: targetModes),
               let panelMode = ModeSelection.panelMode(in: targetModes, panel: panel, refreshRate: refreshRate)
         else { throw MirrorError.noPanelMode }
 
         before = found
         targetID = id
+        // Set the rate before mirroring, because macOS ignores scaled-mode requests afterwards. It usually
+        // carries this rate over, but was seen going back to 180 Hz from 60. That is harmless: the monitor
+        // then only refreshes more often than the picture changes.
+        if !targetMode.looksLike(panelMode) {
+            try? system.apply([.setMode(id, panelMode)])
+            await wait { self.info(id)?.mode?.looksLike(panelMode) == true }
+        }
         let virtual = try system.createVirtualDisplay(VirtualDisplaySpec(
             size: size, refreshRate: refreshRate, sizeInMillimeters: target.sizeInMillimeters))
         virtualID = virtual
@@ -85,15 +92,10 @@ public final class MirrorSession {
             .mirror(id, of: virtual),
             .move(virtual, x: origin.x, y: origin.y),
         ])
+        // macOS now gives the monitor a scaled mode with the same frame as the virtual display. Leave it alone:
+        // with the plain 1x mode the picture looks right, but macOS places the pointer in a frame a quarter
+        // of the size, so it vanishes outside the top left quarter.
         guard await wait({ self.isMirroring(frame: size) }) else { throw MirrorError.mirrorNotApplied }
-
-        // macOS picks the panel's mode when mirroring starts, and it may pick a slower one.
-        // Best effort: if it refuses, the picture still works and the menu shows the real rate.
-        if info(id)?.mode?.looksLike(panelMode) != true {
-            try? system.apply([.setMode(id, panelMode)])
-            await wait { self.info(id)?.mode?.looksLike(panelMode) == true && self.isMirroring(frame: size) }
-        }
-        guard isMirroring(frame: size) else { throw MirrorError.mirrorNotApplied }
     }
 
     public func disable() async throws {
