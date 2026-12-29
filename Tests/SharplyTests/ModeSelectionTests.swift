@@ -1,0 +1,66 @@
+import SharplyCore
+import XCTest
+
+@MainActor
+final class ModeSelectionTests: XCTestCase {
+    private let modes = FakeDisplaySystem.panelModes
+    private let panel = PixelSize(3440, 1440)
+
+    func testUltrawideSizes() {
+        XCTAssertEqual(ModeSelection.sizes(for: panel), [
+            PixelSize(3440, 1440), PixelSize(3008, 1260), PixelSize(2752, 1152), PixelSize(2580, 1080),
+        ])
+        XCTAssertEqual(panel.doubled, PixelSize(6880, 2880))
+    }
+
+    func testSizesKeepTheShapeOfCommonPanels() {
+        for panel in [PixelSize(3440, 1440), PixelSize(2560, 1440), PixelSize(3840, 2160), PixelSize(1920, 1200), PixelSize(5120, 1440)] {
+            let shape = Double(panel.width) / Double(panel.height)
+            for size in ModeSelection.sizes(for: panel) {
+                XCTAssertEqual(Double(size.width) / Double(size.height), shape, accuracy: shape * 0.005, "\(size)")
+                XCTAssertLessThanOrEqual(size.width, panel.width)
+            }
+        }
+    }
+
+    func testPanelSizePrefersNativeOverLargerModes() {
+        let bigger = DisplayMode(id: 99, size: PixelSize(3840, 2160), pixels: PixelSize(3840, 2160), refreshRate: 60)
+        XCTAssertEqual(ModeSelection.panelSize(in: modes + [bigger]), panel)
+        XCTAssertEqual(ModeSelection.panelSize(in: [bigger]), PixelSize(3840, 2160))
+        XCTAssertNil(ModeSelection.panelSize(in: []))
+    }
+
+    func testRefreshRatesFastestFirst() {
+        XCTAssertEqual(ModeSelection.refreshRates(in: modes, panel: panel), [180, 120, 60])
+    }
+
+    func testPanelModeIsNative1x() {
+        let mode = ModeSelection.panelMode(in: modes, panel: panel, refreshRate: 180)
+        XCTAssertEqual(mode?.id, 10)
+        XCTAssertEqual(ModeSelection.panelMode(in: modes, panel: panel, refreshRate: 119.88)?.refreshRate, 120)
+    }
+
+    func testHiDPIModeNeverFallsBackTo1x() {
+        let size = PixelSize(2580, 1080)
+        let plain = DisplayMode(id: 1, size: size, pixels: size, refreshRate: 180)
+        let slow = DisplayMode(id: 2, size: size, pixels: size.doubled, refreshRate: 60)
+        XCTAssertNil(ModeSelection.hiDPIMode(in: [plain], size: size, refreshRate: 180))
+        XCTAssertEqual(ModeSelection.hiDPIMode(in: [plain, slow], size: size, refreshRate: 180), slow)
+    }
+
+    func testOriginKeepsTouchingTheMainDisplay() {
+        let size = PixelSize(2580, 1080)
+        let right = ModeSelection.origin(replacing: CGRect(x: 1512, y: -100, width: 3440, height: 1440), with: size)
+        XCTAssertEqual([right.x, right.y], [1512, -100])
+        let left = ModeSelection.origin(replacing: CGRect(x: -3440, y: 0, width: 3440, height: 1440), with: size)
+        XCTAssertEqual([left.x, left.y], [-2580, 0])
+        let above = ModeSelection.origin(replacing: CGRect(x: 0, y: -1440, width: 3440, height: 1440), with: size)
+        XCTAssertEqual([above.x, above.y], [0, -1080])
+    }
+
+    func testRateLabel() {
+        XCTAssertEqual(ModeSelection.rateLabel(180), "180 Hz")
+        XCTAssertEqual(ModeSelection.rateLabel(59.94), "59.94 Hz")
+        XCTAssertEqual(ModeSelection.rateLabel(0), "không rõ Hz")
+    }
+}

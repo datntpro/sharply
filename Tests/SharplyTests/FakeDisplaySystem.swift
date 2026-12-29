@@ -1,0 +1,100 @@
+import CoreGraphics
+import SharplyCore
+
+/// Simulates a laptop screen (1) and an ultrawide (3). Touches no real display.
+@MainActor
+final class FakeDisplaySystem: DisplaySystem {
+    struct Refused: Error {}
+
+    static let laptop: DisplayID = 1
+    static let ultrawide: DisplayID = 3
+    static let virtual: DisplayID = 9
+
+    static let laptopMode = DisplayMode(id: 1, size: PixelSize(1512, 982), pixels: PixelSize(3024, 1964), refreshRate: 120)
+    static let panelModes: [DisplayMode] = [180, 120, 60].enumerated().flatMap { index, rate in
+        [
+            DisplayMode(id: Int32(10 + index), size: PixelSize(3440, 1440), pixels: PixelSize(3440, 1440), refreshRate: rate, isNative: true),
+            DisplayMode(id: Int32(20 + index), size: PixelSize(1720, 720), pixels: PixelSize(3440, 1440), refreshRate: rate),
+            DisplayMode(id: Int32(30 + index), size: PixelSize(1920, 1080), pixels: PixelSize(1920, 1080), refreshRate: rate),
+        ]
+    }
+
+    // Knobs
+    var offersHiDPI = true
+    var refuseMirror = false
+    var refuseEverything = false
+    var virtualRefuses = false
+    var rateAfterMirroring: Double?
+    var laptopShiftsOnMirror = false
+    var virtualNeverLeaves = false
+
+    // Observations
+    private(set) var changes: [DisplayChange] = []
+    private(set) var spec: VirtualDisplaySpec?
+
+    var connected: Set<DisplayID> = [laptop, ultrawide]
+    var origins: [DisplayID: CGPoint] = [laptop: .zero, ultrawide: CGPoint(x: 1512, y: 0)]
+    var current: [DisplayID: DisplayMode] = [laptop: laptopMode, ultrawide: panelModes[0]]
+    var mirror: [DisplayID: DisplayID] = [:]
+
+    func displays() -> [DisplayInfo] {
+        connected.sorted().map { id in
+            let mode = current[id]
+            let shape = mirror[id].flatMap { current[$0] } ?? mode
+            return DisplayInfo(
+                id: id, name: id == Self.laptop ? "Laptop" : id == Self.virtual ? "Sharply HiDPI" : "Ultrawide",
+                isBuiltIn: id == Self.laptop,
+                isInMirrorSet: mirror[id] != nil || mirror.values.contains(id),
+                mirrorSource: mirror[id],
+                bounds: CGRect(
+                    origin: origins[mirror[id] ?? id] ?? .zero,
+                    size: CGSize(width: shape?.size.width ?? 0, height: shape?.size.height ?? 0)),
+                sizeInMillimeters: CGSize(width: 809, height: 348), mode: mode)
+        }
+    }
+
+    func modes(of display: DisplayID) -> [DisplayMode] {
+        switch display {
+        case Self.laptop: return [Self.laptopMode]
+        case Self.ultrawide: return Self.panelModes
+        default:
+            guard let spec else { return [] }
+            let plain = DisplayMode(id: 1, size: spec.size, pixels: spec.size, refreshRate: spec.refreshRate)
+            let sharp = DisplayMode(id: 2, size: spec.size, pixels: spec.size.doubled, refreshRate: spec.refreshRate)
+            return offersHiDPI ? [plain, sharp] : [plain]
+        }
+    }
+
+    func createVirtualDisplay(_ spec: VirtualDisplaySpec) throws -> DisplayID {
+        if virtualRefuses { throw Refused() }
+        self.spec = spec
+        connected.insert(Self.virtual)
+        current[Self.virtual] = modes(of: Self.virtual)[0]
+        return Self.virtual
+    }
+
+    func destroyVirtualDisplay() {
+        if virtualNeverLeaves { return }
+        connected.remove(Self.virtual)
+        mirror = mirror.filter { $0.value != Self.virtual }
+    }
+
+    func apply(_ changes: [DisplayChange]) throws {
+        self.changes += changes
+        if refuseEverything { throw Refused() }
+        for change in changes {
+            switch change {
+            case .setMode(let id, let mode): current[id] = mode
+            case .mirror(let id, let source):
+                if refuseMirror { throw Refused() }
+                mirror[id] = source
+                if let rate = rateAfterMirroring {
+                    current[id] = Self.panelModes.first { !$0.isHiDPI && $0.refreshRate == rate }
+                }
+                if laptopShiftsOnMirror { origins[Self.laptop] = CGPoint(x: -900, y: 0) }
+            case .stopMirroring(let id): mirror[id] = nil
+            case .move(let id, let x, let y): origins[id] = CGPoint(x: x, y: y)
+            }
+        }
+    }
+}

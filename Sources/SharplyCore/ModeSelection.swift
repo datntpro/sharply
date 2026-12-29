@@ -1,0 +1,59 @@
+import CoreGraphics
+import Foundation
+
+public enum ModeSelection {
+    static let sizeSteps: [Double] = [1, 7.0 / 8, 4.0 / 5, 3.0 / 4]
+
+    /// The panel's own pixel grid. Prefers what the display marks as native, otherwise the largest frame.
+    public static func panelSize(in modes: [DisplayMode]) -> PixelSize? {
+        let plain = modes.filter { !$0.isHiDPI }
+        let native = plain.filter(\.isNative)
+        return (native.isEmpty ? plain : native)
+            .max { $0.pixels.width * $0.pixels.height < $1.pixels.width * $1.pixels.height }?
+            .pixels
+    }
+
+    /// Sizes that keep the panel's shape. Sides are rounded down to a multiple of 4,
+    /// which keeps the 2x frame friendly to the display pipeline.
+    public static func sizes(for panel: PixelSize) -> [PixelSize] {
+        sizeSteps.map { step in
+            func side(_ value: Int) -> Int { Int((Double(value) * step).rounded(.down)) / 4 * 4 }
+            return PixelSize(side(panel.width), side(panel.height))
+        }
+    }
+
+    /// Refresh rates the panel offers at its native size, fastest first.
+    public static func refreshRates(in modes: [DisplayMode], panel: PixelSize) -> [Double] {
+        let rates = modes
+            .filter { !$0.isHiDPI && $0.pixels == panel && $0.refreshRate > 0 }
+            .map { ($0.refreshRate * 100).rounded() / 100 }
+        return Set(rates).sorted(by: >)
+    }
+
+    /// The panel's native 1x mode closest to the wanted refresh rate.
+    public static func panelMode(in modes: [DisplayMode], panel: PixelSize, refreshRate: Double) -> DisplayMode? {
+        closest(to: refreshRate, in: modes.filter { !$0.isHiDPI && $0.pixels == panel })
+    }
+
+    /// The exact 2x mode for `size`. A 1x mode of the same size is never accepted: it would not be sharper.
+    public static func hiDPIMode(in modes: [DisplayMode], size: PixelSize, refreshRate: Double) -> DisplayMode? {
+        closest(to: refreshRate, in: modes.filter { $0.size == size && $0.pixels == size.doubled })
+    }
+
+    /// Where the virtual display goes so it takes the place of the real one. A display left of or above
+    /// the main one is anchored on its far edge, so a smaller size still touches its neighbour.
+    public static func origin(replacing old: CGRect, with size: PixelSize) -> (x: Int, y: Int) {
+        let x = old.maxX <= 0 ? old.maxX - CGFloat(size.width) : old.minX
+        let y = old.maxY <= 0 ? old.maxY - CGFloat(size.height) : old.minY
+        return (Int(x), Int(y))
+    }
+
+    public static func rateLabel(_ rate: Double) -> String {
+        guard rate > 0 else { return "không rõ Hz" }
+        return abs(rate - rate.rounded()) < 0.005 ? "\(Int(rate.rounded())) Hz" : String(format: "%.2f Hz", rate)
+    }
+
+    private static func closest(to rate: Double, in modes: [DisplayMode]) -> DisplayMode? {
+        modes.min { abs($0.refreshRate - rate) < abs($1.refreshRate - rate) }
+    }
+}

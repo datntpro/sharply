@@ -1,0 +1,165 @@
+import CoreGraphics
+
+public enum MirrorError: Error, Equatable {
+    case displayGone
+    case builtInDisplay
+    case alreadyMirrored
+    case noPanelMode
+    case frameUnavailable(PixelSize, Double)
+    case mirrorNotApplied
+    case notRestored
+
+    public var message: String {
+        switch self {
+        case .displayGone: "Không còn thấy màn hình đã chọn."
+        case .builtInDisplay: "Sharply không thay đổi màn hình tích hợp."
+        case .alreadyMirrored: "Màn hình này đang nằm trong một nhóm nhân bản khác. Hãy tắt nhân bản trước."
+        case .noPanelMode: "Không đọc được chế độ gốc của màn hình."
+        case .frameUnavailable(let frame, let rate):
+            "macOS không cho khung \(frame.label) ở \(ModeSelection.rateLabel(rate)). Hãy thử cỡ nhỏ hơn hoặc tần số thấp hơn."
+        case .mirrorNotApplied: "macOS không nhân bản được màn ảo sang màn thật."
+        case .notRestored: "Chưa xác nhận được màn hình đã về như cũ. Sharply sẽ tự thoát sau 20 giây để macOS trả lại."
+        }
+    }
+}
+
+/// Turns the HiDPI mirror on and off. Remembers the setup it found so it can put it back.
+@MainActor
+public final class MirrorSession {
+    public private(set) var targetID: DisplayID?
+    public private(set) var virtualID: DisplayID?
+
+    private let system: DisplaySystem
+    private let pause: () async -> Void
+    private let attempts: Int
+    private var before: [DisplayInfo] = []
+
+    public init(
+        system: DisplaySystem, attempts: Int = 50,
+        pause: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
+    ) {
+        self.system = system
+        self.attempts = attempts
+        self.pause = pause
+    }
+
+    /// On error the caller must still call `disable()`, which undoes whatever was reached.
+    public func enable(target id: DisplayID, size: PixelSize, refreshRate: Double) async throws {
+        let found = system.displays()
+        guard let target = found.first(where: { $0.id == id }) else { throw MirrorError.displayGone }
+        guard !target.isBuiltIn else { throw MirrorError.builtInDisplay }
+        guard !target.isInMirrorSet, target.mirrorSource == nil else { throw MirrorError.alreadyMirrored }
+        let targetModes = system.modes(of: id)
+        guard target.mode != nil,
+              let panel = ModeSelection.panelSize(in: targetModes),
+              let panelMode = ModeSelection.panelMode(in: targetModes, panel: panel, refreshRate: refreshRate)
+        else { throw MirrorError.noPanelMode }
+
+        before = found
+        targetID = id
+        let virtual = try system.createVirtualDisplay(VirtualDisplaySpec(
+            size: size, refreshRate: refreshRate, sizeInMillimeters: target.sizeInMillimeters))
+        virtualID = virtual
+
+        var frameMode: DisplayMode?
+        await wait {
+            guard self.info(virtual) != nil else { return false }
+            frameMode = ModeSelection.hiDPIMode(
+                in: self.system.modes(of: virtual), size: size, refreshRate: refreshRate)
+            return frameMode != nil
+        }
+        guard let frameMode else { throw MirrorError.frameUnavailable(size.doubled, refreshRate) }
+
+        let origin = ModeSelection.origin(replacing: target.bounds, with: size)
+        try system.apply([
+            .setMode(virtual, frameMode),
+            .mirror(id, of: virtual),
+            .move(virtual, x: origin.x, y: origin.y),
+        ])
+        guard await wait({ self.isMirroring(frame: size) }) else { throw MirrorError.mirrorNotApplied }
+
+        // macOS picks the panel's mode when mirroring starts, and it may pick a slower one.
+        // Best effort: if it refuses, the picture still works and the menu shows the real rate.
+        if info(id)?.mode?.looksLike(panelMode) != true {
+            try? system.apply([.setMode(id, panelMode)])
+            await wait { self.info(id)?.mode?.looksLike(panelMode) == true && self.isMirroring(frame: size) }
+        }
+        guard isMirroring(frame: size) else { throw MirrorError.mirrorNotApplied }
+    }
+
+    public func disable() async throws {
+        guard let id = targetID, let old = before.first(where: { $0.id == id }), let oldMode = old.mode else {
+            return forget()
+        }
+        if info(id) != nil {
+            // A failure here is not final: removing the virtual display also ends the mirror.
+            try? system.apply([.stopMirroring(id), .setMode(id, oldMode)])
+        }
+        system.destroyVirtualDisplay()
+        if let virtualID {
+            guard await wait({ self.info(virtualID) == nil }) else { throw MirrorError.notRestored }
+        }
+        // Unplugged: nothing left to put back on it.
+        guard info(id) != nil else { return forget() }
+
+        if !(await wait { self.isRestored(old) }) {
+            let fixes = repairs(for: old, mode: oldMode)
+            if !fixes.isEmpty { try? system.apply(fixes) }
+            guard await wait({ self.isRestored(old) }) else { throw MirrorError.notRestored }
+        }
+        forget()
+    }
+
+    /// False when the display was unplugged or something else changed the mirror.
+    public var isIntact: Bool {
+        guard let targetID, let virtualID else { return false }
+        return info(targetID)?.mirrorSource == virtualID && info(virtualID) != nil
+    }
+
+    private func info(_ id: DisplayID) -> DisplayInfo? {
+        system.displays().first { $0.id == id }
+    }
+
+    private func isMirroring(frame size: PixelSize) -> Bool {
+        guard isIntact, let virtualID, let mode = info(virtualID)?.mode else { return false }
+        return mode.size == size && mode.pixels == size.doubled
+    }
+
+    private func isRestored(_ old: DisplayInfo) -> Bool {
+        guard let now = info(old.id), let mode = now.mode, let oldMode = old.mode else { return false }
+        return now.mirrorSource == nil && mode.looksLike(oldMode)
+            && before.allSatisfy { was in
+                guard let current = info(was.id) else { return true }
+                return current.bounds.origin == was.bounds.origin
+            }
+    }
+
+    /// Only positions are put back on other displays, and only if they moved. Their modes are never set.
+    private func repairs(for old: DisplayInfo, mode: DisplayMode) -> [DisplayChange] {
+        var changes: [DisplayChange] = []
+        if let now = info(old.id) {
+            if now.mirrorSource != nil { changes.append(.stopMirroring(old.id)) }
+            if now.mode?.looksLike(mode) != true { changes.append(.setMode(old.id, mode)) }
+        }
+        for was in before {
+            guard let now = info(was.id), now.bounds.origin != was.bounds.origin else { continue }
+            changes.append(.move(was.id, x: Int(was.bounds.minX), y: Int(was.bounds.minY)))
+        }
+        return changes
+    }
+
+    private func forget() {
+        targetID = nil
+        virtualID = nil
+        before = []
+    }
+
+    @discardableResult
+    private func wait(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<attempts {
+            if condition() { return true }
+            await pause()
+        }
+        return condition()
+    }
+}
