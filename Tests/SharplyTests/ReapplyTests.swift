@@ -45,6 +45,7 @@ final class ReapplyTests: XCTestCase {
         let store = SettingsStore()
         let model = makeModel(FakeDisplaySystem(), store)
         model.selectedSize = config.size
+        model.selectedRate = config.refreshRate
         model.start()
         try await wait { model.isConfirming }
         XCTAssertNil(store.profile(key)?.kept)
@@ -189,20 +190,43 @@ final class ReapplyTests: XCTestCase {
         await crashing.shutDown()
     }
 
-    func testMarkIsClearedOnceStableAndOnQuit() async throws {
-        let store = keptStore()
-        let model = makeModel(FakeDisplaySystem(), store, stable: .milliseconds(20))
-        model.launch()
-        try await wait { model.state == .kept }
-        try await wait { store.settings.unfinishedDisplay == nil }
+    func testMarkStaysWhileOnAndGoesWithANormalEnd() async throws {
+        // Automatic, chosen again after being kept before, and new.
+        let starts: [(SettingsStore, (AppModel) -> Void)] = [
+            (keptStore(), { $0.launch() }), (keptStore(), { $0.toggle() }), (SettingsStore(), { $0.start() }),
+        ]
+        for (index, (store, start)) in starts.enumerated() {
+            let model = makeModel(FakeDisplaySystem(), store, stable: .milliseconds(1))
+            start(model)
+            try await wait { model.state == .kept || model.isConfirming }
+            XCTAssertEqual(store.settings.unfinishedDisplay, key, "start \(index)")
+            model.keep()
+            try await quiet()
+            XCTAssertEqual(store.settings.unfinishedDisplay, key, "still on, start \(index)")
+            if index == 0 {
+                await model.shutDown()
+                XCTAssertEqual(store.profile(key)?.isOn, true, "quitting is not turning off")
+            } else {
+                model.stop()
+                try await wait { model.isIdle }
+            }
+            XCTAssertNil(store.settings.unfinishedDisplay)
+        }
+    }
 
-        let second = makeModel(FakeDisplaySystem(), store)
-        second.launch()
-        try await wait { second.state == .kept }
-        await second.shutDown()
-        XCTAssertNil(store.settings.unfinishedDisplay)
-        XCTAssertEqual(store.profile(key)?.isOn, true, "quitting is not turning off")
-        await model.shutDown()
+    func testCrashLongAfterKeepIsNotRepeated() async throws {
+        let store = SettingsStore()
+        let crashing = makeModel(FakeDisplaySystem(), store)
+        crashing.start()
+        try await wait { crashing.isConfirming }
+        crashing.keep()
+        let system = FakeDisplaySystem()
+        let model = makeModel(system, store)
+        model.launch()
+        try await quiet()
+        XCTAssertEqual(system.attempts, 0)
+        XCTAssertNotNil(model.notice)
+        await crashing.shutDown()
     }
 
     func testWaitsForAConflictingAppToQuit() async throws {
@@ -215,6 +239,119 @@ final class ReapplyTests: XCTestCase {
         conflictingApp = nil
         model.refresh()
         try await wait { model.state == .kept }
+    }
+
+    // MARK: Turned off from outside
+
+    func testMirroringTurnedOffElsewhereStaysOff() async throws {
+        let system = FakeDisplaySystem()
+        let store = keptStore()
+        let model = makeModel(system, store, stable: .milliseconds(1))
+        model.launch()
+        try await wait { model.state == .kept }
+        time += 60
+        system.mirror[FakeDisplaySystem.ultrawide] = nil
+        model.refresh()
+        try await wait { model.isIdle }
+        try await quiet()
+        XCTAssertEqual(system.attempts, 1)
+        XCTAssertEqual(store.profile(key)?.isOn, false)
+        XCTAssertNotNil(model.notice)
+
+        // Not after sleeping or replugging either.
+        model.willSleep()
+        model.didWake()
+        try await quiet()
+        system.unplugUltrawide()
+        model.refresh()
+        system.plug(FakeDisplaySystem.ultrawide)
+        model.refresh()
+        try await quiet()
+        XCTAssertEqual(system.attempts, 1)
+        model.toggle()
+        try await wait { model.state == .kept }
+    }
+
+    func testMirrorDroppedByOpeningTheLidOrSleepingComesBack() async throws {
+        for byLid in [true, false] {
+            let system = FakeDisplaySystem()
+            if byLid { system.closeLid() }
+            let model = makeModel(system, keptStore(), stable: .milliseconds(1))
+            model.launch()
+            try await wait { model.state == .kept }
+            time += 60
+            if byLid { system.openLid() } else { model.willSleep() }
+            system.mirror[FakeDisplaySystem.ultrawide] = nil
+            if byLid { model.refresh() } else { model.didWake() }
+            try await wait("lid: \(byLid)") { system.attempts == 2 && model.state == .kept }
+        }
+    }
+
+    func testReplugSeenOnlyAsAnEventComesBack() async throws {
+        let system = FakeDisplaySystem()
+        let model = makeModel(system, keptStore(), stable: .milliseconds(1))
+        model.launch()
+        try await wait { model.state == .kept }
+        time += 60
+        system.mirror[FakeDisplaySystem.ultrawide] = nil
+        model.refresh()
+        // The event arrives after the loss was noticed. Events of the virtual display say nothing.
+        model.displayCameOrWent(FakeDisplaySystem.virtual, isArrival: false)
+        model.displayCameOrWent(FakeDisplaySystem.ultrawide, isArrival: false)
+        try await wait { system.attempts == 2 && model.state == .kept }
+    }
+
+    // MARK: Another display app starting later
+
+    func testConflictWhileOnWarnsOutsideTheMenu() async throws {
+        let system = FakeDisplaySystem()
+        let model = makeModel(system, keptStore(), conflict: { self.conflictingApp })
+        var warnings: [String?] = []
+        model.onConflictWarning = { warnings.append($0) }
+        model.launch()
+        try await wait { model.state == .kept }
+        XCTAssertEqual(warnings, [])
+        conflictingApp = "BetterDisplay"
+        model.refresh()
+        model.refresh()
+        XCTAssertEqual(warnings, ["BetterDisplay"], "once, not on every refresh")
+        XCTAssertEqual(model.state, .kept, "Sharply only warns")
+        model.dismissConflict()
+        model.refresh()
+        XCTAssertEqual(warnings, ["BetterDisplay", nil])
+
+        // Starting again warns again, and turning HiDPI off ends the warning.
+        conflictingApp = nil
+        model.refresh()
+        conflictingApp = "BetterDisplay"
+        model.refresh()
+        model.stop()
+        try await wait { model.isIdle }
+        XCTAssertEqual(warnings, ["BetterDisplay", nil, "BetterDisplay", nil])
+    }
+
+    // MARK: Shortcuts at a bad moment
+
+    func testShortcutsExplainWhyNothingHappens() async throws {
+        let system = FakeDisplaySystem()
+        let model = makeModel(system, keptStore())
+        model.toggleFavorite(other)
+        model.start()
+        XCTAssertTrue(model.isBusy)
+        model.toggle()
+        model.cycleFavorite(1)
+        XCTAssertEqual(news.count, 2)
+        try await wait { model.state == .kept }
+        news = []
+        system.virtualNeverLeaves = true
+        model.stop()
+        try await wait { model.state == .stuck }
+        news = []
+        model.toggle()
+        model.cycleFavorite(1)
+        XCTAssertEqual(news.count, 2)
+        system.virtualNeverLeaves = false
+        try await wait { model.isIdle }
     }
 
     // MARK: Failure

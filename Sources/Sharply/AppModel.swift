@@ -71,6 +71,8 @@ final class AppModel {
     @ObservationIgnored var onNews: ((String) -> Void)?
     /// Called with how much to darken each display that shows a picture.
     @ObservationIgnored var onDimChanged: (([DisplayID: Double]) -> Void)?
+    /// Another display app is running while HiDPI is on. Called with nil when the warning no longer applies.
+    @ObservationIgnored var onConflictWarning: ((String?) -> Void)?
     @ObservationIgnored var onMenuOpened: (() -> Void)?
 
     @ObservationIgnored private let system: DisplaySystem
@@ -91,6 +93,8 @@ final class AppModel {
     @ObservationIgnored private var hasFailed = false
     @ObservationIgnored private var hasRetriedRestore = false
     @ObservationIgnored private var isQuitting = false
+    @ObservationIgnored private var dismissedConflict: String?
+    @ObservationIgnored private(set) var conflictWarning: String?
 
     // Bringing kept setups back
     @ObservationIgnored private var knownKeys: Set<String> = []
@@ -102,6 +106,12 @@ final class AppModel {
     /// The wait is over and the attempt comes next, so `refresh` must not start another wait.
     @ObservationIgnored private var isSettled = false
     @ObservationIgnored private var isSkipKeyHeld: () -> Bool = { false }
+    /// The mirror ended without Sharply doing it. Who did it is judged after things have settled.
+    @ObservationIgnored private var loss: (key: String, time: TimeInterval)?
+    /// The last time a display came or went, or the Mac slept: things that can end a mirror by themselves.
+    @ObservationIgnored private var lastUpheaval = -TimeInterval.infinity
+    @ObservationIgnored private var onlineIDs: Set<DisplayID> = []
+    @ObservationIgnored private var ownDisplayID: DisplayID?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var stableTask: Task<Void, Never>?
 
@@ -189,14 +199,15 @@ final class AppModel {
     func toggle() {
         refresh()
         if state == .kept || isConfirming { return stop() }
-        guard isIdle, let selected else { return explainBlocked() }
+        guard isIdle else { return explainBusy() }
+        guard let selected else { return explainBlocked() }
         if let kept = profile?.kept, optionsAllow(kept, for: selected.key) { select(kept) }
         guard canStart else { return explainBlocked() }
         start()
     }
 
     func use(_ favorite: HiDPIConfig) {
-        guard isIdle || state == .kept else { return }
+        guard isIdle || state == .kept else { return explainBusy() }
         refresh()
         guard let selected else { return explainBlocked() }
         guard optionsAllow(favorite, for: selected.key) else {
@@ -209,7 +220,7 @@ final class AppModel {
     }
 
     func cycleFavorite(_ step: Int) {
-        guard isIdle || state == .kept else { return }
+        guard isIdle || state == .kept else { return explainBusy() }
         refresh()
         guard let favorite = profile?.favorite(after: runningConfig, step: step) else {
             return post(tr(
@@ -237,6 +248,12 @@ final class AppModel {
     func forget(_ key: String) {
         guard key != activeKey else { return }
         store.update { $0.displays[key] = nil }
+    }
+
+    /// The user has read the warning about another display app and leaves things as they are.
+    func dismissConflict() {
+        dismissedConflict = conflict
+        updateConflictWarning()
     }
 
     func dismissNotice() {
@@ -268,7 +285,7 @@ final class AppModel {
     // MARK: System events
 
     /// Call once after launch. Kept setups come back after a short wait, unless the skip key is held,
-    /// `skip` is set, or the previous run ended badly while doing the same.
+    /// `skip` is set, or the previous run ended while HiDPI was still on.
     func launch(skip: Bool = false, isSkipKeyHeld: @escaping () -> Bool = { false }) {
         self.isSkipKeyHeld = isSkipKeyHeld
         if let key = store.settings.unfinishedDisplay {
@@ -277,8 +294,8 @@ final class AppModel {
                 $0.displays[key]?.isOn = false
             }
             post(tr(
-                "Lần trước Sharply bị đóng đột ngột khi đang tự bật HiDPI, nên lần này không tự bật nữa.",
-                "Sharply closed unexpectedly last time while turning HiDPI on by itself, so it stays off now."))
+                "Lần trước Sharply bị đóng đột ngột khi HiDPI đang bật, nên lần này không tự bật. Bật lại trong menu khi bạn muốn.",
+                "Sharply closed unexpectedly last time while HiDPI was on, so it stays off now. Turn it on in the menu when you like."))
         }
         if skip || isSkipKeyHeld() { return pauseReapply() }
         isReapplyPaused = false
@@ -288,18 +305,22 @@ final class AppModel {
     func willSleep() {
         isAsleep = true
         isWaking = false
+        lastUpheaval = now
         settleTask?.cancel()
         settleTask = nil
     }
 
     func didWake() {
         isWaking = true
+        lastUpheaval = now
         planReapply(after: timing.settle)
     }
 
-    /// A display was plugged in, possibly so quickly that it never seemed to be gone.
-    func displayArrived(_ id: DisplayID) {
-        guard id != session.virtualID, !isBusy, !isAsleep else { return }
+    /// A display was plugged in or unplugged, possibly so quickly that the list never showed it.
+    func displayCameOrWent(_ id: DisplayID, isArrival: Bool) {
+        guard id != session.virtualID, id != ownDisplayID else { return }
+        lastUpheaval = now
+        guard isArrival, !isBusy, !isAsleep else { return }
         planReapply(after: timing.settle)
     }
 
@@ -309,6 +330,7 @@ final class AppModel {
         isQuitting = true
         next = nil
         settleTask?.cancel()
+        judgeLoss()
         await finishWork()
         if canStop {
             send(.revert)
@@ -319,9 +341,16 @@ final class AppModel {
     /// Reads the current state of the displays and follows up on what changed.
     func refresh() {
         conflict = findConflict()
+        updateConflictWarning()
         // Displays come and go while the Mac sleeps. What counts is what is there after waking.
         guard !isAsleep else { return }
         let all = system.displays()
+        if let id = session.virtualID { ownDisplayID = id }
+        let online = Set(all.map(\.id)).subtracting([ownDisplayID].compactMap(\.self))
+        if online != onlineIDs {
+            onlineIDs = online
+            lastUpheaval = now
+        }
 
         externals = all.filter { !$0.isBuiltIn && $0.id != session.virtualID }
         let keys = Set(externals.map(\.key))
@@ -342,7 +371,7 @@ final class AppModel {
         if (isConfirming || state == .kept) && !session.isIntact { lost() }
         if hasArrival {
             planReapply(after: timing.settle)
-        } else if wantsReapply, !isSettled, settleTask == nil, isIdle, conflict == nil {
+        } else if wantsReapply && conflict == nil || loss != nil, !isSettled, settleTask == nil, isIdle {
             planReapply(after: timing.settle)
         }
     }
@@ -374,8 +403,8 @@ final class AppModel {
             selectedRate = nil
             if let config = runningConfig ?? profile?.kept, optionsAllow(config, for: selected.key) { select(config) }
         }
-        if selectedSize.map(sizes.contains) != true { selectedSize = sizes.last }
-        if selectedRate.map(rates.contains) != true { selectedRate = rates.first }
+        if selectedSize.map(sizes.contains) != true { selectedSize = ModeSelection.startingSize(in: sizes) }
+        if selectedRate.map(rates.contains) != true { selectedRate = ModeSelection.startingRate(in: rates) }
     }
 
     private func optionsAllow(_ config: HiDPIConfig, for key: String) -> Bool {
@@ -392,6 +421,7 @@ final class AppModel {
 
     private func request(_ config: HiDPIConfig, on display: DisplayInfo) {
         ownNotice = nil
+        loss = nil
         isReapplyPaused = false
         wantsReapply = false
         limit.reset(display.key)
@@ -411,7 +441,8 @@ final class AppModel {
         activeKey = request.display.key
         activeConfig = request.config
         if request.display.id == selectedID { select(request.config) }
-        if request.origin == .automatic { store.update { $0.unfinishedDisplay = request.display.key } }
+        // Stays until the display is back to normal, however long that takes.
+        store.update { $0.unfinishedDisplay = request.display.key }
         send(.start)
     }
 
@@ -432,9 +463,23 @@ final class AppModel {
 
     private func lost() {
         if current?.origin == .automatic, stableTask != nil, let key = current?.display.key { limit.failed(key) }
+        loss = current.map { ($0.display.key, now) }
         send(.displayLost)
         // It may already be back, for example after a quick replug.
         wantsReapply = true
+    }
+
+    /// If nothing was plugged, unplugged or asleep around the time the mirror ended, somebody turned it
+    /// off on purpose, for example in System Settings. Then it stays off until the user turns it on.
+    private func judgeLoss() {
+        guard let loss, !isAsleep else { return }
+        self.loss = nil
+        guard lastUpheaval < loss.time - 10 else { return }
+        wantsReapply = false
+        store.update { $0.displays[loss.key]?.isOn = false }
+        post(tr(
+            "Nhân bản màn hình đã bị tắt từ bên ngoài, nên Sharply để HiDPI tắt. Bật lại trong menu khi bạn muốn.",
+            "Mirroring was turned off outside Sharply, so HiDPI stays off. Turn it on in the menu when you like."))
     }
 
     /// The display is back to normal: report, clean up, and start what was waiting for this moment.
@@ -485,7 +530,9 @@ final class AppModel {
             refresh()
             isSettled = false
             // Reading the displays may have found another arrival, which starts a new wait.
-            if settleTask == nil { reapply() }
+            guard settleTask == nil else { return }
+            judgeLoss()
+            reapply()
         }
     }
 
@@ -536,7 +583,6 @@ final class AppModel {
             guard !Task.isCancelled, let self else { return }
             stableTask = nil
             limit.reset(current.display.key)
-            store.update { $0.unfinishedDisplay = nil }
         }
     }
 
@@ -601,7 +647,17 @@ final class AppModel {
         }
     }
 
+    private func updateConflictWarning() {
+        if conflict == nil { dismissedConflict = nil }
+        let isOn = isConfirming || state == .kept
+        let warning = isOn && conflict != dismissedConflict ? conflict : nil
+        guard warning != conflictWarning else { return }
+        conflictWarning = warning
+        onConflictWarning?(warning)
+    }
+
     private func stateChanged() {
+        updateConflictWarning()
         secondsLeft = machine.secondsLeft(now: now)
         // Each limit is a little longer than the step can legitimately take.
         switch state {
@@ -652,18 +708,34 @@ final class AppModel {
         if !menuIsOpen { onNews?(message) }
     }
 
+    /// The menu already shows these states, so this only speaks up while it is closed.
+    private func explainBusy() {
+        if isConfirming {
+            tell(tr("Hãy chọn Giữ hoặc Trả lại trước khi đổi cỡ khác.", "Choose Keep or Go back before switching sizes."))
+        } else if state == .stuck {
+            tell(tr("Màn hình chưa trở về như cũ nên chưa đổi được. Sharply đang thử lại.",
+                    "The display is not back to normal yet, so nothing was changed. Sharply is trying again."))
+        } else {
+            tell(tr("Sharply đang đổi màn hình. Hãy đợi vài giây rồi bấm lại.",
+                    "Sharply is changing the display. Wait a few seconds, then press again."))
+        }
+    }
+
     private func explainBlocked() {
         if let unavailableReason {
             post(unavailableReason)
         } else if let conflict {
-            tell(Self.conflictMessage(conflict))
+            tell(Self.conflictMessage(conflict, isOn: false))
         } else if selected == nil {
             post(tr("Chưa thấy màn hình ngoài nào.", "No external display found."))
         }
     }
 
-    static func conflictMessage(_ app: String) -> String {
-        tr("\(app) đang chạy và cũng điều khiển màn hình. Hãy thoát app đó rồi mới bật HiDPI.",
+    static func conflictMessage(_ app: String, isOn: Bool) -> String {
+        isOn ? tr(
+            "Hai app có thể tranh nhau điều khiển màn hình. Hãy tắt HiDPI hoặc tự thoát \(app).",
+            "Both apps may fight over the display. Turn HiDPI off, or quit \(app) yourself.")
+        : tr("\(app) đang chạy và cũng điều khiển màn hình. Hãy thoát app đó rồi mới bật HiDPI.",
            "\(app) is running and also controls displays. Quit it before turning HiDPI on.")
     }
 

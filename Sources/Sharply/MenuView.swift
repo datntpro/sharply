@@ -72,7 +72,7 @@ struct MenuView: View {
             Notice(text: reason, symbol: "xmark.octagon.fill", color: .red)
         }
         if let app = model.conflict {
-            Notice(text: AppModel.conflictMessage(app), symbol: "exclamationmark.triangle.fill", color: .orange)
+            Notice(text: AppModel.conflictMessage(app, isOn: !model.isIdle), symbol: "exclamationmark.triangle.fill", color: .orange)
         }
         if let message = model.notice {
             Notice(text: message, symbol: "info.circle.fill", color: .blue) { model.dismissNotice() }
@@ -140,6 +140,13 @@ private struct SizeCard: View {
                 rates
             }
             .disabled(isLocked)
+
+            if let config = model.selectedConfig, config != model.runningConfig, ModeSelection.isHeavy(config) {
+                Label(tr("Mức nặng: máy có thể giật hoặc macOS từ chối.", "Heavy: may stutter, or macOS may refuse it."),
+                      systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             action
 
@@ -361,6 +368,27 @@ struct ConfirmView: View {
         }
         .padding(20)
         .frame(width: 330, alignment: .leading)
+    }
+}
+
+/// Shown when another display app starts while HiDPI is on. Stays until answered.
+struct ConflictView: View {
+    var model: AppModel
+    let app: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tr("\(app) cũng điều khiển màn hình", "\(app) also controls displays")).font(.title3.weight(.semibold))
+            Text(AppModel.conflictMessage(app, isOn: true))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(tr("Để nguyên", "Leave as is")) { model.dismissConflict() }.buttonStyle(QuietButtonStyle())
+                Button(tr("Tắt HiDPI", "Turn HiDPI off")) { model.stop() }.buttonStyle(MainButtonStyle())
+            }
+        }
+        .padding(20)
+        .frame(width: 360, alignment: .leading)
     }
 }
 

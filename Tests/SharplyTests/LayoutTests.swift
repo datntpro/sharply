@@ -47,9 +47,12 @@ final class LayoutTests: XCTestCase {
             model.toggleFavorite(HiDPIConfig(size, 180))
         }
         model.selectedSize = PixelSize(2752, 1152)
+        model.selectedRate = 180
+        try snapshot(MenuView(model: model, controls: silent, openSettings: {}, quit: {}), "menu-heavy")
         model.start()
         for _ in 0..<200 where !model.isConfirming { try await Task.sleep(for: .milliseconds(10)) }
         try snapshot(MenuView(model: model, controls: silent, openSettings: {}, quit: {}), "menu-confirming")
+        try snapshot(ConflictView(model: model, app: "BetterDisplay"), "panel-conflict")
         try snapshot(ConfirmView(model: model), "panel-confirm")
         model.keep()
         try snapshot(MenuView(model: model, controls: monitor, openSettings: {}, quit: {}), "menu-on")

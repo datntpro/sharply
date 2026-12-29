@@ -30,6 +30,16 @@ struct SharplyApp: App {
     }
 }
 
+enum DisplayEvent {
+    /// True if a display was plugged in, false if one was unplugged, nil for any other change.
+    /// Turning mirroring on or off also makes a display appear in the arrangement, which is not a cable event.
+    static func isArrival(_ flags: CGDisplayChangeSummaryFlags) -> Bool? {
+        if flags.contains(.removeFlag) { return false }
+        guard flags.contains(.addFlag), flags.isDisjoint(with: [.mirrorFlag, .unMirrorFlag]) else { return nil }
+        return true
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel
@@ -38,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let loginItem = LoginItem()
     private let confirmPanels = Panels()
     private let newsPanels = Panels()
+    private let conflictPanels = Panels()
     private let dimOverlays = DimOverlays()
     private let settingsWindow = SettingsWindow()
 
@@ -65,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if confirming { confirmPanels.show(for: model) } else { confirmPanels.hide() }
         }
         model.onNews = { [weak self] in self?.newsPanels.show(news: $0) }
+        model.onConflictWarning = { [weak self] app in
+            guard let self else { return }
+            if let app { conflictPanels.show(conflict: app, for: model) } else { conflictPanels.hide() }
+        }
         model.onDimChanged = { [weak self] in self?.dimOverlays.show($0) }
         model.onMenuOpened = { [weak self] in
             guard let self else { return }
@@ -109,22 +124,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Lives as long as the app, so the unretained pointer stays valid.
         CGDisplayRegisterReconfigurationCallback({ id, flags, context in
-            guard flags.contains(.addFlag), let context else { return }
+            guard let isArrival = DisplayEvent.isArrival(flags), let context else { return }
             let address = UInt(bitPattern: context)
             DispatchQueue.main.async {
                 guard let context = UnsafeRawPointer(bitPattern: address) else { return }
-                Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().displayArrived(id)
+                Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().displayCameOrWent(id, isArrival: isArrival)
             }
         }, Unmanaged.passUnretained(self).toOpaque())
     }
 
-    private func displayArrived(_ id: DisplayID) {
-        if CGDisplayIsBuiltin(id) == 0 { model.displayArrived(id) }
+    private func displayCameOrWent(_ id: DisplayID, isArrival: Bool) {
+        // The lid also counts as a change, but the built-in display never gets HiDPI.
+        model.displayCameOrWent(id, isArrival: isArrival && CGDisplayIsBuiltin(id) == 0)
     }
 
     @objc private func screensChanged() {
         model.refresh()
         if model.isConfirming { confirmPanels.show(for: model) }
+        if let app = model.conflictWarning { conflictPanels.show(conflict: app, for: model) }
     }
 
     @objc private func appsChanged() { model.refresh() }

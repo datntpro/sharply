@@ -18,8 +18,8 @@ final class AppTests: XCTestCase {
     func testDefaultsAndLiveReading() {
         let model = makeModel(FakeDisplaySystem())
         XCTAssertEqual(model.externals.map(\.id), [FakeDisplaySystem.ultrawide])
-        XCTAssertEqual(model.selectedSize, PixelSize(3440, 1440))
-        XCTAssertEqual(model.selectedRate, 180)
+        XCTAssertEqual(model.selectedSize, PixelSize(2752, 1152), "a moderate start, not the heaviest setup")
+        XCTAssertEqual(model.selectedRate, 60)
         XCTAssertEqual(model.live.panel, FakeDisplaySystem.panelModes[0])
         XCTAssertTrue(model.canStart)
     }
@@ -36,6 +36,7 @@ final class AppTests: XCTestCase {
         let system = FakeDisplaySystem()
         let start = system.displays()
         let model = makeModel(system)
+        model.selectedSize = PixelSize(3440, 1440)
         model.start()
         try await wait { model.isConfirming }
         XCTAssertEqual(model.live.content?.pixels, PixelSize(6880, 2880))
@@ -66,6 +67,13 @@ final class AppTests: XCTestCase {
         try await wait { model.isIdle }
         XCTAssertEqual(system.connected, [FakeDisplaySystem.laptop])
         XCTAssertNotNil(model.machine.message)
+    }
+
+    func testWhichDisplayEventsAreCableEvents() {
+        XCTAssertEqual(DisplayEvent.isArrival([.addFlag, .enabledFlag]), true)
+        XCTAssertEqual(DisplayEvent.isArrival([.removeFlag, .unMirrorFlag]), false)
+        XCTAssertNil(DisplayEvent.isArrival([.addFlag, .unMirrorFlag]))
+        XCTAssertNil(DisplayEvent.isArrival([.movedFlag, .setModeFlag]))
     }
 
     func testConflictNames() {

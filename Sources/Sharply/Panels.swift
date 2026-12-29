@@ -17,6 +17,11 @@ final class Panels {
         present(atTop: false) { ConfirmView(model: model) }
     }
 
+    /// The warning about another display app. Stays until `hide()`.
+    func show(conflict app: String, for model: AppModel) {
+        present(atTop: true) { ConflictView(model: model, app: app) }
+    }
+
     /// A short message that goes away by itself.
     func show(news: String) {
         present(atTop: true) { NewsView(text: news) }
