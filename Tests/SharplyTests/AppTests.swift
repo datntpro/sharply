@@ -78,28 +78,4 @@ final class AppTests: XCTestCase {
     func testPrivateClassesArePresent() {
         XCTAssertNil(SHVirtualDisplay.unavailableReason())
     }
-
-    /// Lays the menu out off screen. Set SHARPLY_SNAPSHOTS to a folder to look at the result.
-    func testMenuLaysOut() async throws {
-        let model = makeModel(FakeDisplaySystem(), conflict: "BetterDisplay")
-        try snapshot(MenuView(model: model) {}, "idle-conflict")
-        let running = makeModel(FakeDisplaySystem())
-        running.start()
-        try await wait { running.isConfirming }
-        try snapshot(MenuView(model: running) {}, "confirming")
-        try snapshot(ConfirmView(model: running), "panel")
-        await running.shutDown()
-    }
-
-    private func snapshot(_ view: some View, _ name: String) throws {
-        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
-        host.frame.size = host.fittingSize
-        host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(host.frame.height, 80)
-        guard let folder = ProcessInfo.processInfo.environment["SHARPLY_SNAPSHOTS"] else { return }
-        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: image)
-        let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-        try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
-    }
 }

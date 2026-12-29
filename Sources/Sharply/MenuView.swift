@@ -3,94 +3,400 @@ import SwiftUI
 
 struct MenuView: View {
     @Bindable var model: AppModel
+    var controls: MonitorControls
+    var openSettings: () -> Void
     var quit: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Sharply", systemImage: "textformat.size").font(.headline)
-                Spacer()
-                Text("Bản thử").font(.caption).foregroundStyle(.secondary)
-            }
-
-            if let reason = model.unavailableReason {
-                Notice(text: reason, symbol: "xmark.octagon.fill", color: .red)
-            }
-            if let app = model.conflict {
-                Notice(
-                    text: "\(app) đang chạy và cũng điều khiển màn hình. Hãy thoát app đó rồi mới bật thử.",
-                    symbol: "exclamationmark.triangle.fill", color: .orange)
-            }
-            if let message = model.machine.message {
-                Notice(text: message, symbol: "info.circle.fill", color: .blue)
-            }
-
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            notices
             if model.externals.isEmpty {
-                Text("Chưa thấy màn hình ngoài nào.").foregroundStyle(.secondary)
+                NoDisplay()
             } else {
-                choices.disabled(!model.isIdle)
-                Divider()
-                readings
-                Divider()
-                actions
+                SizeCard(model: model)
+                PictureCard(model: model, controls: controls)
             }
-
-            HStack {
-                Spacer()
-                Button("Thoát Sharply", action: quit).buttonStyle(.link)
-            }
+            footer
         }
-        .padding(14)
-        .frame(width: 350)
+        .padding(12)
+        .frame(width: 330)
+        .tint(Style.accent)
         .background(VisibilityReader { model.menuVisibilityChanged($0) })
+        .onChange(of: model.selected?.key) { controls.read(model.selected) }
     }
 
-    private var choices: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Màn hình", selection: $model.selectedID) {
-                ForEach(model.externals, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                if model.externals.count > 1 {
+                    Picker(tr("Màn hình", "Display"), selection: $model.selectedID) {
+                        ForEach(model.externals, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(model.isBusy || model.isConfirming)
+                } else {
+                    Text(model.selected?.name ?? "Sharply").font(.title3.weight(.semibold)).lineLimit(1)
+                }
+                Text(status).font(.callout).foregroundStyle(.secondary)
             }
-            Picker("Cỡ hiển thị", selection: $model.selectedSize) {
-                ForEach(model.sizes, id: \.self) { size in
-                    Text("\(size.label) (khung \(size.doubled.label))").tag(Optional(size))
+            Spacer()
+            if !model.externals.isEmpty {
+                Toggle("HiDPI", isOn: Binding(
+                    get: { !model.isIdle && model.state != .restoring },
+                    set: { $0 ? model.start() : model.stop() }))
+                    .toggleStyle(.switch)
+                    .font(.callout.weight(.medium))
+                    .disabled(model.isIdle ? !model.canStart : !model.canStop)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var status: String {
+        switch model.state {
+        case .idle: model.externals.isEmpty ? tr("Chưa có màn hình ngoài", "No external display") : tr("HiDPI đang tắt", "HiDPI is off")
+        case .applying: tr("Đang bật…", "Turning on…")
+        case .confirming: tr("Đang chờ bạn xác nhận", "Waiting for your answer")
+        case .kept:
+            model.runningConfig != nil ? tr("HiDPI đang bật", "HiDPI is on")
+                : tr("HiDPI đang bật ở màn khác", "HiDPI is on for another display")
+        case .restoring: tr("Đang trả lại như cũ…", "Going back…")
+        case .stuck: tr("Chưa trả lại được", "Not back to normal yet")
+        }
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let reason = model.unavailableReason {
+            Notice(text: reason, symbol: "xmark.octagon.fill", color: .red)
+        }
+        if let app = model.conflict {
+            Notice(text: AppModel.conflictMessage(app), symbol: "exclamationmark.triangle.fill", color: .orange)
+        }
+        if let message = model.notice {
+            Notice(text: message, symbol: "info.circle.fill", color: .blue) { model.dismissNotice() }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            if let mode = model.live.content {
+                Text(readings(mode))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(tr("Khung hình macOS đang vẽ và số khung mỗi giây macOS cấp cho app",
+                             "The frame macOS draws and the frames per second it offers to apps"))
+            }
+            Spacer(minLength: 0)
+            Button(action: openSettings) { Image(systemName: "gearshape") }
+                .help(tr("Cài đặt", "Settings"))
+                .accessibilityLabel(tr("Cài đặt", "Settings"))
+            Button(action: quit) { Image(systemName: "power") }
+                .help(tr("Thoát Sharply", "Quit Sharply"))
+                .accessibilityLabel(tr("Thoát Sharply", "Quit Sharply"))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+    }
+
+    private func readings(_ mode: DisplayMode) -> String {
+        let frame = tr("Khung", "Frame") + " \(mode.pixels.label)"
+        let rate = model.live.panel.map { ModeSelection.rateLabel($0.refreshRate) }
+        let measured = model.measuredRate.map { rate in
+            tr("đo được \(Int(rate.rounded())) khung/giây", "measured \(Int(rate.rounded())) fps")
+        }
+        return [frame, rate, measured].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+// MARK: Size
+
+private struct SizeCard: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Card {
+            HStack(alignment: .firstTextBaseline) {
+                Text(model.selectedSize?.label ?? "–")
+                    .font(.system(size: 27, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Spacer()
+                Button { model.toggleFavorite() } label: {
+                    Image(systemName: model.isFavorite ? "star.fill" : "star")
+                        .font(.title3)
+                        .foregroundStyle(model.isFavorite ? Style.accent : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.selectedConfig == nil)
+                .help(tr("Lưu hoặc bỏ cỡ yêu thích", "Add or remove favorite"))
+                .accessibilityLabel(model.isFavorite ? tr("Bỏ khỏi yêu thích", "Remove favorite") : tr("Lưu yêu thích", "Add favorite"))
+            }
+
+            Group {
+                sizeSlider
+                rates
+            }
+            .disabled(isLocked)
+
+            action
+
+            if !model.favorites.isEmpty { favorites }
+        }
+    }
+
+    private var isLocked: Bool { !(model.isIdle || model.state == .kept) }
+
+    @ViewBuilder private var sizeSlider: some View {
+        if model.sizes.count > 1 {
+            VStack(spacing: 3) {
+                Slider(
+                    value: Binding(
+                        get: { Double(model.selectedSize.flatMap(model.sizes.firstIndex) ?? 0) },
+                        set: { value in
+                            let index = Int(value.rounded())
+                            if model.sizes.indices.contains(index) { model.selectedSize = model.sizes[index] }
+                        }),
+                    in: 0...Double(model.sizes.count - 1), step: 1)
+                    .accessibilityLabel(tr("Cỡ hiển thị", "Display size"))
+                    .accessibilityValue(model.selectedSize?.label ?? "")
+                HStack {
+                    Text(tr("Chữ to hơn", "Larger text"))
+                    Spacer()
+                    Text(tr("Nhiều chỗ hơn", "More space"))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var rates: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(tr("Tần số quét (Hz)", "Refresh rate (Hz)")).font(.caption).foregroundStyle(.secondary)
+            if model.rates.count <= 7 {
+                HStack(spacing: 5) {
+                    ForEach(model.rates, id: \.self) { rate in
+                        Pill(text: Self.number(rate), isSelected: rate == model.selectedRate, fills: true) {
+                            model.selectedRate = rate
+                        }
+                    }
+                }
+            } else {
+                Picker(tr("Tần số quét", "Refresh rate"), selection: $model.selectedRate) {
+                    ForEach(model.rates, id: \.self) { Text(ModeSelection.rateLabel($0)).tag(Optional($0)) }
+                }
+                .labelsHidden()
+            }
+        }
+    }
+
+    private static func number(_ rate: Double) -> String {
+        ModeSelection.rateLabel(rate).replacingOccurrences(of: " Hz", with: "")
+    }
+
+    @ViewBuilder private var action: some View {
+        switch model.state {
+        case .idle, .kept:
+            if model.runningConfig == nil || model.selectedConfig != model.runningConfig {
+                Button(model.runningConfig == nil ? tr("Bật cỡ này", "Turn on this size") : tr("Đổi sang cỡ này", "Switch to this size")) {
+                    model.start()
+                }
+                .buttonStyle(MainButtonStyle())
+                .disabled(!model.canStart)
+            }
+        case .applying: Progress(text: tr("Đang bật…", "Turning on…"))
+        case .confirming: ConfirmControls(model: model)
+        case .restoring: Progress(text: tr("Đang trả lại như cũ…", "Going back…"))
+        case .stuck:
+            Button(tr("Trả lại lần nữa", "Try going back again")) { model.stop() }.buttonStyle(MainButtonStyle())
+        }
+    }
+
+    private var favorites: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(tr("Yêu thích", "Favorites")).font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
+                ForEach(model.favorites, id: \.self) { favorite in
+                    Pill(text: "\(favorite.width)×\(favorite.height) · \(Self.number(favorite.refreshRate))",
+                         isSelected: favorite == model.runningConfig, fills: true) { model.use(favorite) }
+                        .accessibilityLabel(favorite.label)
+                        .contextMenu {
+                            Button(tr("Xoá khỏi yêu thích", "Remove favorite")) { model.toggleFavorite(favorite) }
+                        }
+                        .help(tr("Bấm để dùng, bấm chuột phải để xoá", "Click to use, right-click to remove"))
                 }
             }
-            Picker("Tần số quét", selection: $model.selectedRate) {
-                ForEach(model.rates, id: \.self) { Text(ModeSelection.rateLabel($0)).tag(Optional($0)) }
+            .disabled(isLocked || model.conflict != nil || model.unavailableReason != nil)
+        }
+    }
+}
+
+// MARK: Picture and sound
+
+private struct PictureCard: View {
+    @Bindable var model: AppModel
+    var controls: MonitorControls
+
+    var body: some View {
+        Card {
+            if let brightness = controls.brightness {
+                LevelRow(tr("Độ sáng", "Brightness"), "sun.max.fill", brightness) { controls.setBrightness($0) }
+            }
+            if let volume = controls.volume {
+                LevelRow(tr("Âm lượng", "Volume"), "speaker.wave.2.fill", volume) { controls.setVolume($0) }
+            }
+            LevelRow(
+                tr("Làm tối thêm", "Extra dimming"), "moon.fill", model.dimLevel, maximum: Dimming.strongest
+            ) { model.dimLevel = $0 }
+            if let input = controls.input { inputRow(input) }
+            if let problem = controls.problem {
+                Text(problem).font(.callout).foregroundStyle(.red)
             }
         }
     }
 
-    private var readings: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Đang chạy").font(.subheadline.bold())
-            Reading("Độ phân giải", model.live.content?.size.label)
-            Reading("Khung hình", model.live.content.map { "\($0.pixels.label)\($0.isHiDPI ? " · HiDPI" : "")" })
-            Reading("Tần số khung", model.live.content.map { ModeSelection.rateLabel($0.refreshRate) })
-            Reading("Màn thật", model.live.panel.map {
-                "\($0.pixels.label) · \(ModeSelection.rateLabel($0.refreshRate))"
-            })
-            Reading("Nhịp đo được", model.measuredRate.map { String(format: "%.0f khung/giây", $0) } ?? "đang đo…")
+    @ViewBuilder private func inputRow(_ current: UInt8) -> some View {
+        if let pending = controls.pendingInput {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(tr("Chuyển sang \(MonitorInput.name(pending))?", "Switch to \(MonitorInput.name(pending))?"))
+                    .font(.body.weight(.semibold))
+                Text(tr(
+                    "Hình của máy Mac này có thể biến mất. Muốn quay lại, hãy dùng nút trên màn hình.",
+                    "This Mac's picture may disappear. To come back, use the buttons on the monitor."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(tr("Huỷ", "Cancel")) { controls.cancelInput() }.buttonStyle(QuietButtonStyle())
+                    Button(tr("Chuyển", "Switch")) { controls.confirmInput() }.buttonStyle(MainButtonStyle())
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "cable.connector").frame(width: 18).foregroundStyle(.secondary)
+                Text(tr("Cổng vào", "Input")).font(.callout)
+                Spacer()
+                Menu(MonitorInput.name(current)) {
+                    ForEach(controls.inputs, id: \.self) { code in
+                        Button(MonitorInput.name(code)) { controls.askForInput(code) }.disabled(code == current)
+                    }
+                    if controls.isInputListGuessed {
+                        Divider()
+                        Text(tr("Màn không cho biết có những cổng nào", "The monitor does not list its inputs"))
+                    }
+                }
+                .fixedSize()
+            }
         }
     }
+}
 
-    @ViewBuilder private var actions: some View {
-        switch model.state {
-        case .idle:
-            Button("Bật thử") { model.start() }
-                .buttonStyle(.borderedProminent)
-                .disabled(!model.canStart)
-        case .applying:
-            Progress(text: "Đang bật…")
-        case .confirming:
-            ConfirmControls(model: model)
-        case .kept:
-            Button("Tắt") { model.stop() }
-        case .restoring:
-            Progress(text: "Đang trả lại như cũ…")
-        case .stuck:
-            Button("Trả lại lần nữa") { model.stop() }
+private struct LevelRow: View {
+    let title: String
+    let symbol: String
+    let value: Double
+    let maximum: Double
+    let set: @MainActor (Double) -> Void
+
+    init(_ title: String, _ symbol: String, _ value: Double, maximum: Double = 1, set: @escaping @MainActor (Double) -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.value = value
+        self.maximum = maximum
+        self.set = set
+    }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+                Text(title)
+                Spacer()
+                Text("\(Int((value * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            Slider(value: Binding(get: { value }, set: set), in: 0...maximum)
+                .controlSize(.small)
+                .accessibilityLabel(title)
         }
+    }
+}
+
+// MARK: Countdown
+
+struct ConfirmControls: View {
+    var model: AppModel
+
+    var body: some View {
+        let left = model.secondsLeft ?? 0
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Tự trả lại sau \(left) giây", "Goes back in \(left) s")).font(.callout).monospacedDigit()
+            ProgressView(value: Double(left), total: TrialMachine.countdown).tint(Style.accent)
+            HStack {
+                Button(tr("Trả lại", "Go back")) { model.cancelTrial() }.buttonStyle(QuietButtonStyle())
+                Button(tr("Giữ", "Keep")) { model.keep() }.buttonStyle(MainButtonStyle())
+            }
+        }
+    }
+}
+
+struct ConfirmView: View {
+    var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tr("Giữ cách hiển thị này?", "Keep this display setup?")).font(.title3.weight(.semibold))
+            if let config = model.activeConfig {
+                Text(config.label).font(.body.weight(.medium)).monospacedDigit()
+            }
+            Text(tr(
+                "Nếu hình bị lỗi thì không cần làm gì, màn hình sẽ tự về như cũ.",
+                "If the picture looks wrong, do nothing. The display goes back by itself."))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ConfirmControls(model: model)
+        }
+        .padding(20)
+        .frame(width: 330, alignment: .leading)
+    }
+}
+
+struct NewsView: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(nsImage: MenuIcon.on).foregroundStyle(Style.accent)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 360, alignment: .leading)
+    }
+}
+
+private struct NoDisplay: View {
+    var body: some View {
+        Card {
+            Text(tr("Cắm một màn hình ngoài để bắt đầu.", "Connect an external display to begin.")).font(.body.weight(.medium))
+            Text(tr("Sharply không thay đổi màn hình tích hợp.", "Sharply does not change the built-in display."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct Progress: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
     }
 }
 
@@ -129,80 +435,5 @@ private struct VisibilityReader: NSViewRepresentable {
             // Later, not now: this can be called while SwiftUI is updating views.
             DispatchQueue.main.async { [onChange] in onChange(visible) }
         }
-    }
-}
-
-struct ConfirmControls: View {
-    var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Tự trả lại sau \(model.secondsLeft ?? 0) giây").monospacedDigit()
-            HStack {
-                Button("Giữ") { model.keep() }.buttonStyle(.borderedProminent)
-                Button("Tắt") { model.stop() }
-            }
-        }
-    }
-}
-
-struct ConfirmView: View {
-    var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Giữ cách hiển thị này?").font(.headline)
-            Text("Nếu hình bị lỗi thì không cần làm gì, màn hình sẽ tự về như cũ.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            ConfirmControls(model: model)
-        }
-        .padding(18)
-        .frame(width: 320, alignment: .leading)
-    }
-}
-
-private struct Reading: View {
-    let title: String
-    let value: String?
-
-    init(_ title: String, _ value: String?) {
-        self.title = title
-        self.value = value
-    }
-
-    var body: some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer()
-            Text(value ?? "không đọc được").monospacedDigit()
-        }
-        .font(.callout)
-    }
-}
-
-private struct Progress: View {
-    let text: String
-    var body: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text(text)
-        }
-    }
-}
-
-private struct Notice: View {
-    let text: String
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(color)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }

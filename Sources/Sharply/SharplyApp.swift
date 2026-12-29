@@ -18,8 +18,13 @@ struct SharplyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra("Sharply", systemImage: "textformat.size") {
-            MenuView(model: delegate.model) { NSApp.terminate(nil) }
+        MenuBarExtra {
+            MenuView(model: delegate.model, controls: delegate.controls, openSettings: delegate.openSettings) {
+                NSApp.terminate(nil)
+            }
+        } label: {
+            Image(nsImage: delegate.model.state == .kept ? MenuIcon.on : MenuIcon.off)
+                .accessibilityLabel("Sharply")
         }
         .menuBarExtraStyle(.window)
     }
@@ -27,20 +32,49 @@ struct SharplyApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel(system: CGDisplaySystem(), unavailableReason: SHVirtualDisplay.unavailableReason())
-    private let panels = ConfirmPanels()
+    let model: AppModel
+    let controls: MonitorControls
+    private let shortcuts: ShortcutCenter
+    private let loginItem = LoginItem()
+    private let confirmPanels = Panels()
+    private let newsPanels = Panels()
+    private let dimOverlays = DimOverlays()
+    private let settingsWindow = SettingsWindow()
+
+    override init() {
+        let store = SettingsStore(defaults: .standard)
+        let model = AppModel(
+            system: CGDisplaySystem(), unavailableReason: SHVirtualDisplay.unavailableReason(), store: store)
+        self.model = model
+        controls = MonitorControls { id in
+            AppleSiliconDDC.port(for: id).map { MonitorLink(client: DDCClient(port: $0)) }
+        }
+        shortcuts = ShortcutCenter(store: store, registrar: CarbonHotKeys()) { action in
+            switch action {
+            case .toggle: model.toggle()
+            case .nextFavorite: model.cycleFavorite(1)
+            case .previousFavorite: model.cycleFavorite(-1)
+            }
+        }
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.onConfirmingChanged = { [weak self] confirming in
             guard let self else { return }
-            if confirming { panels.show(for: model) } else { panels.hide() }
+            if confirming { confirmPanels.show(for: model) } else { confirmPanels.hide() }
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(screensChanged),
-            name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(
-                self, selector: #selector(appsChanged), name: name, object: nil)
+        model.onNews = { [weak self] in self?.newsPanels.show(news: $0) }
+        model.onDimChanged = { [weak self] in self?.dimOverlays.show($0) }
+        model.onMenuOpened = { [weak self] in
+            guard let self else { return }
+            newsPanels.hide()
+            controls.read(model.selected)
+        }
+        observeSystem()
+        shortcuts.activate()
+        model.launch(skip: CommandLine.arguments.contains("--safe")) {
+            NSEvent.modifierFlags.contains(.option)
         }
     }
 
@@ -53,12 +87,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    @objc private func screensChanged() {
-        model.refresh()
-        if model.isConfirming { panels.show(for: model) }
+    func openSettings() {
+        settingsWindow.show(SettingsView(
+            model: model, controls: controls, shortcuts: shortcuts, loginItem: loginItem))
     }
 
-    @objc private func appsChanged() {
-        model.refresh()
+    private func observeSystem() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let events: [(Notification.Name, Selector)] = [
+            (NSWorkspace.didLaunchApplicationNotification, #selector(appsChanged)),
+            (NSWorkspace.didTerminateApplicationNotification, #selector(appsChanged)),
+            (NSWorkspace.willSleepNotification, #selector(willSleep)),
+            (NSWorkspace.screensDidSleepNotification, #selector(willSleep)),
+            (NSWorkspace.didWakeNotification, #selector(didWake)),
+            (NSWorkspace.screensDidWakeNotification, #selector(didWake)),
+        ]
+        for (name, selector) in events {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: selector, name: name, object: nil)
+        }
+        // Lives as long as the app, so the unretained pointer stays valid.
+        CGDisplayRegisterReconfigurationCallback({ id, flags, context in
+            guard flags.contains(.addFlag), let context else { return }
+            let address = UInt(bitPattern: context)
+            DispatchQueue.main.async {
+                guard let context = UnsafeRawPointer(bitPattern: address) else { return }
+                Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().displayArrived(id)
+            }
+        }, Unmanaged.passUnretained(self).toOpaque())
     }
+
+    private func displayArrived(_ id: DisplayID) {
+        if CGDisplayIsBuiltin(id) == 0 { model.displayArrived(id) }
+    }
+
+    @objc private func screensChanged() {
+        model.refresh()
+        if model.isConfirming { confirmPanels.show(for: model) }
+    }
+
+    @objc private func appsChanged() { model.refresh() }
+    @objc private func willSleep() { model.willSleep() }
+    @objc private func didWake() { model.didWake() }
 }
