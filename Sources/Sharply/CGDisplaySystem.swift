@@ -49,6 +49,10 @@ final class CGDisplaySystem: DisplaySystem {
         return modes.map(remember)
     }
 
+    func colors(of display: DisplayID) -> ColorPrimaries? {
+        (CGDisplayCopyColorSpace(display).copyICCData() as Data?).flatMap(ColorPrimaries.init(iccProfile:))
+    }
+
     func createVirtualDisplay(_ spec: VirtualDisplaySpec) throws -> DisplayID {
         virtualDisplay = nil
         let display = try SHVirtualDisplay(
@@ -56,7 +60,8 @@ final class CGDisplaySystem: DisplaySystem {
             width: UInt32(spec.size.width),
             height: UInt32(spec.size.height),
             refreshRate: spec.refreshRate,
-            sizeInMillimeters: spec.sizeInMillimeters
+            sizeInMillimeters: spec.sizeInMillimeters,
+            red: spec.colors.red, green: spec.colors.green, blue: spec.colors.blue, white: spec.colors.white
         )
         virtualDisplay = display
         return display.displayID

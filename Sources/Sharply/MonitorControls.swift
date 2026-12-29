@@ -32,6 +32,22 @@ final class MonitorLink: Sendable {
 @MainActor
 @Observable
 final class MonitorControls {
+    enum Level {
+        case brightness, volume
+
+        /// What to tell the user after a shortcut.
+        func report(_ value: Double?) -> String {
+            let name = switch self {
+            case .brightness: tr("Độ sáng", "Brightness")
+            case .volume: tr("Âm lượng", "Volume")
+            }
+            guard let value else {
+                return name + tr(": màn hình này không cho chỉnh từ máy.", ": this monitor cannot be adjusted from the Mac.")
+            }
+            return "\(name) \(Int((value * 100).rounded()))%"
+        }
+    }
+
     enum Status: Equatable { case unknown, reading, ready, unsupported }
 
     private(set) var status = Status.unknown
@@ -78,10 +94,15 @@ final class MonitorControls {
     }
 
     private func read(_ link: MonitorLink, key: String) async {
+        let inputBefore = self.input
         let brightness = await link.value(of: DDCControl.brightness)
         guard !Task.isCancelled else { return }
+        // Shown at once, because the rest takes a while. The user may have moved a slider in the meantime;
+        // that value is newer. A control that answered before stays visible through a single missed reply.
+        if writing == nil || self.brightness == nil, let value = fraction(brightness, DDCControl.brightness) { self.brightness = value }
         let volume = await link.value(of: DDCControl.volume)
         guard !Task.isCancelled else { return }
+        if writing == nil || self.volume == nil, let value = fraction(volume, DDCControl.volume) { self.volume = value }
         let input = await link.value(of: DDCControl.input)
         guard !Task.isCancelled else { return }
         // The list never changes and is slow to read, so once is enough.
@@ -91,17 +112,9 @@ final class MonitorControls {
             guard !Task.isCancelled else { return }
             knownInputs[key] = inputs
         }
-        // The user may have moved a slider in the meantime; that value is newer.
-        guard writing == nil else {
-            if status == .reading { status = .ready }
-            return
-        }
-
-        // A control that answered before stays visible through a single missed reply.
-        if let value = fraction(brightness, DDCControl.brightness) { self.brightness = value }
-        if let value = fraction(volume, DDCControl.volume) { self.volume = value }
         if let input {
-            self.input = UInt8(input.current & 0xFF)
+            // Unless another input was chosen meanwhile.
+            if self.input == inputBefore { self.input = UInt8(input.current & 0xFF) }
             isInputListGuessed = inputs.isEmpty
             self.inputs = inputs.isEmpty ? MonitorInput.common : inputs
         }
@@ -125,6 +138,32 @@ final class MonitorControls {
         guard volume != nil else { return }
         volume = value
         write(value, to: DDCControl.volume)
+    }
+
+    /// Moves a level a little, for shortcuts. Returns the new level, or nil if the monitor has no such control.
+    func step(_ level: Level, by change: Double, on display: DisplayInfo?) async -> Double? {
+        if display == nil || display?.key != key || self[level] == nil {
+            // Quick presses share one reading; starting another would cancel the first.
+            if display?.key != key || status != .reading { read(display) }
+            // The level is known long before the whole reading is done.
+            while display?.key == key, status == .reading, self[level] == nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        guard display?.key == key, let current = self[level] else { return nil }
+        let new = min(max(current + change, 0), 1)
+        switch level {
+        case .brightness: setBrightness(new)
+        case .volume: setVolume(new)
+        }
+        return new
+    }
+
+    private subscript(_ level: Level) -> Double? {
+        switch level {
+        case .brightness: brightness
+        case .volume: volume
+        }
     }
 
     func askForInput(_ code: UInt8) {

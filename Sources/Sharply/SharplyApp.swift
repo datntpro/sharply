@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let loginItem = LoginItem()
     private let confirmPanels = Panels()
     private let newsPanels = Panels()
+    private let levelPanels = Panels()
     private let conflictPanels = Panels()
     private let dimOverlays = DimOverlays()
     private let settingsWindow = SettingsWindow()
@@ -60,11 +61,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controls = MonitorControls { id in
             AppleSiliconDDC.port(for: id).map { MonitorLink(client: DDCClient(port: $0)) }
         }
+        let controls = controls
+        let levelPanels = levelPanels
         shortcuts = ShortcutCenter(store: store, registrar: CarbonHotKeys()) { action in
+            func step(_ level: MonitorControls.Level, _ direction: Double) {
+                Task { @MainActor in
+                    let value = await controls.step(level, by: direction / 16, on: model.selected)
+                    levelPanels.show(news: level.report(value), for: .seconds(1.5))
+                }
+            }
             switch action {
             case .toggle: model.toggle()
             case .nextFavorite: model.cycleFavorite(1)
             case .previousFavorite: model.cycleFavorite(-1)
+            case .brighter: step(.brightness, 1)
+            case .darker: step(.brightness, -1)
+            case .louder: step(.volume, 1)
+            case .quieter: step(.volume, -1)
             }
         }
         super.init()
@@ -101,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    func applicationWillTerminate(_ notification: Notification) { model.saveDimming() }
 
     func openSettings() {
         settingsWindow.show(SettingsView(

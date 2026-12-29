@@ -74,7 +74,9 @@ public final class MirrorSession {
             await wait { self.info(id)?.mode?.looksLike(panelMode) == true }
         }
         let virtual = try system.createVirtualDisplay(VirtualDisplaySpec(
-            size: size, refreshRate: refreshRate, sizeInMillimeters: target.sizeInMillimeters))
+            size: size, refreshRate: refreshRate, sizeInMillimeters: target.sizeInMillimeters,
+            // Same colors as the monitor, or macOS would convert to the wrong ones.
+            colors: system.colors(of: id) ?? .sRGB))
         virtualID = virtual
 
         var frameMode: DisplayMode?

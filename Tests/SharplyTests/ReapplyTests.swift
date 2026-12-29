@@ -595,4 +595,55 @@ final class ReapplyTests: XCTestCase {
         model.dimLevel = 0
         XCTAssertEqual(shown, [:])
     }
+
+    func testDimmingIsRemembered() async throws {
+        let store = keptStore()
+        let first = makeModel(FakeDisplaySystem(), store)
+        first.dimLevel = 0.3
+        XCTAssertNil(store.profile(key)?.dimming, "waits for the slider to rest")
+        first.dimLevel = 0.4
+        first.saveDimming()
+        XCTAssertEqual(store.profile(key)?.dimming, 0.4)
+        XCTAssertEqual(store.profile(key)?.kept, config)
+
+        let second = makeModel(FakeDisplaySystem(), store)
+        var shown: [DisplayID: Double] = [:]
+        second.onDimChanged = { shown = $0 }
+        second.launch()
+        XCTAssertEqual(second.dimLevel, 0.4)
+        XCTAssertEqual(shown, [FakeDisplaySystem.ultrawide: 0.4])
+        second.dimLevel = 0
+        second.saveDimming()
+        XCTAssertNil(store.profile(key)?.dimming)
+
+        store.update { $0.displays[self.key]?.dimming = 0.5 }
+        let safe = makeModel(FakeDisplaySystem(), store)
+        safe.launch(skip: true)
+        XCTAssertEqual(safe.dimLevel, 0)
+    }
+
+    // MARK: Two displays
+
+    func testUnkeptTrialOnAnotherDisplayBringsTheFirstBack() async throws {
+        let endings: [(AppModel) -> Void] = [{ $0.cancelTrial() }, { _ in self.time += 20 }]
+        for end in endings {
+            let system = FakeDisplaySystem()
+            let store = keptStore()
+            let model = makeModel(system, store)
+            model.launch()
+            try await wait { model.state == .kept }
+            system.plug(FakeDisplaySystem.secondMonitor)
+            model.refresh()
+            model.selectedID = FakeDisplaySystem.secondMonitor
+            model.start()
+            try await wait { model.isConfirming }
+            end(model)
+            try await wait { model.state == .kept }
+            XCTAssertEqual(model.activeKey, key)
+            XCTAssertEqual(model.activeConfig, config)
+            XCTAssertEqual(system.mirror, [FakeDisplaySystem.ultrawide: FakeDisplaySystem.virtual])
+            XCTAssertEqual(store.profile(key)?.isOn, true)
+            XCTAssertNil(store.profile("display-5")?.kept)
+        }
+    }
 }

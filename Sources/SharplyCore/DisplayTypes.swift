@@ -73,6 +73,7 @@ public struct VirtualDisplaySpec: Equatable, Sendable {
     public let size: PixelSize
     public let refreshRate: Double
     public let sizeInMillimeters: CGSize
+    public let colors: ColorPrimaries
 }
 
 public enum DisplayChange: Equatable, Sendable {
@@ -87,6 +88,8 @@ public enum DisplayChange: Equatable, Sendable {
 public protocol DisplaySystem: AnyObject {
     func displays() -> [DisplayInfo]
     func modes(of display: DisplayID) -> [DisplayMode]
+    /// Nil if the display does not say.
+    func colors(of display: DisplayID) -> ColorPrimaries?
     func createVirtualDisplay(_ spec: VirtualDisplaySpec) throws -> DisplayID
     func destroyVirtualDisplay()
     /// Applies all changes in one transaction that lasts only as long as the app does.

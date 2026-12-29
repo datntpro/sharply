@@ -120,7 +120,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(registrar.registered.count, 3)
         for id in registrar.registered.keys.sorted() { registrar.onPress?(id) }
         registrar.onPress?(99)
-        XCTAssertEqual(performed, ShortcutAction.allCases)
+        XCTAssertEqual(performed, [.toggle, .nextFavorite, .previousFavorite], "the others start without keys")
         center.pause()
         XCTAssertEqual(registrar.registered, [:])
     }

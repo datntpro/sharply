@@ -17,7 +17,8 @@ A free macOS menu bar app that makes text look smoother on external monitors by 
 - **Phím tắt ở mọi nơi**, đổi được trong Cài đặt: `⌃⌥⌘H` bật hoặc tắt HiDPI, `⌃⌥⌘]` và `⌃⌥⌘[` đổi qua các cỡ yêu thích. Trong lúc Sharply đang đổi màn, chờ bạn bấm Giữ hoặc đang trả màn về như cũ, phím tắt đổi cỡ chưa có tác dụng và app sẽ báo ngắn.
 - **Nhớ theo từng màn hình.** Cấu hình bạn đã bấm Giữ tự bật lại sau khi mở app, ngủ dậy hoặc cắm lại màn. Có thể tắt trong Cài đặt. Nếu bạn tắt nhân bản màn hình trong Cài đặt hệ thống, Sharply coi là bạn muốn tắt và không tự bật lại.
 - **Độ sáng, âm lượng, cổng vào** của màn hình, chỉ hiện nếu màn hỗ trợ (DDC/CI).
-- **Làm tối thêm** bằng phần mềm, luôn chừa lại ít nhất 20% độ sáng và tự hết khi thoát app.
+  Trong Cài đặt có thể đặt phím tắt tăng giảm độ sáng và âm lượng (mặc định chưa đặt).
+- **Làm tối thêm** bằng phần mềm, luôn chừa lại ít nhất 20% độ sáng. Tự hết khi thoát app, và trở lại khi mở app.
 - Tiếng Việt và tiếng Anh theo ngôn ngữ máy, giao diện sáng và tối, tuỳ chọn mở khi đăng nhập (mặc định tắt).
 
 ### Cài đặt
@@ -59,13 +60,12 @@ HiDPI được viết để chạy tiếp khi bạn gập hay mở nắp máy. N
 ### Giới hạn
 
 - Mỗi lúc chỉ một màn ngoài dùng được HiDPI. Màn tích hợp không bao giờ bị thay đổi cỡ.
-- Nếu HiDPI đang bật ở màn A, bạn thử ở màn B rồi hết giờ, màn A không tự bật lại.
 - Hai màn giống hệt nhau có thể bị macOS cấp cùng một mã nhận dạng, khi đó Sharply không phân biệt được cài đặt của chúng.
 - Cỡ và tần số cao nhất tuỳ vào chip và cổng nối. App bắt đầu ở khoảng 80% cỡ gốc và tối đa 60 Hz, bạn tự tăng khi thấy ổn. Nếu macOS từ chối, hãy chọn cỡ nhỏ hơn hoặc tần số thấp hơn.
 - Chọn 60 Hz thì macOS có thể vẫn quét màn ở tần số cao hơn; menu ghi cả hai con số.
-- Khi bật HiDPI, màu có thể hơi khác vì màn ảo khai báo sRGB. HDR chưa được hỗ trợ.
+- Khi bật HiDPI, Sharply dùng dải màu ghi trong hồ sơ màu của màn; nếu không đọc được thì dùng sRGB và màu có thể hơi khác. HDR chưa được hỗ trợ.
 - Khi đổi cỡ, màn chớp và cửa sổ có thể xê dịch.
-- Làm tối thêm không làm tối con trỏ chuột, và không được nhớ sau khi thoát app.
+- Làm tối thêm không làm tối con trỏ chuột.
 - Một số bộ chia hoặc cáp chuyển không truyền lệnh DDC/CI. Một số màn cần bật DDC/CI trong menu riêng.
 
 ---
@@ -79,7 +79,8 @@ HiDPI được viết để chạy tiếp khi bạn gập hay mở nắp máy. N
 - **Global shortcuts**, changeable in Settings: `⌃⌥⌘H` turns HiDPI on or off, `⌃⌥⌘]` and `⌃⌥⌘[` move through favorites. While Sharply is changing the display, waiting for Keep or putting the display back, switching sizes has no effect and the app briefly says so.
 - **Remembers each display.** Setups you kept come back after launch, sleep or reconnecting. You can turn this off in Settings. If you turn mirroring off in System Settings, Sharply takes that as your choice and leaves HiDPI off.
 - **Monitor brightness, volume and input**, shown only if the monitor supports them (DDC/CI).
-- **Extra dimming** in software. At least 20% of the light always stays, and it ends when the app quits.
+  Settings has optional shortcuts for brightness and volume, not set at first.
+- **Extra dimming** in software. At least 20% of the light always stays. It ends when the app quits and returns when it opens.
 - Vietnamese and English following the system language, light and dark appearance, optional open at login (off by default).
 
 ### Install
@@ -121,13 +122,12 @@ HiDPI is meant to keep running when you close or open the lid. If macOS drops th
 ### Limits
 
 - Only one external display can use HiDPI at a time. The built-in display's size is never changed.
-- If HiDPI is on for display A and a trial on display B times out, display A does not come back by itself.
 - macOS may give two identical monitors the same identifier. Sharply then cannot tell their settings apart.
 - The highest size and rate depend on the chip and the connection. Sharply starts at about 80% of the native size and at most 60 Hz; raise it once that works. If macOS refuses, pick a smaller size or a lower rate.
 - At 60 Hz, macOS may still refresh the monitor at a higher rate; the menu shows both numbers.
-- Colors may look slightly different with HiDPI on, because the virtual display is described as sRGB. HDR is not supported yet.
+- With HiDPI on, Sharply uses the color range in the monitor's color profile. If it cannot be read, sRGB is used and colors may look slightly different. HDR is not supported yet.
 - The display flickers and windows may move when the size changes.
-- Extra dimming does not darken the mouse pointer and is not remembered after quitting.
+- Extra dimming does not darken the mouse pointer.
 - Some hubs and adapters do not pass DDC/CI commands. Some monitors need DDC/CI turned on in their own menu.
 
 ---

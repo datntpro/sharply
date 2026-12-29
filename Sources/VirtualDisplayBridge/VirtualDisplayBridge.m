@@ -83,11 +83,6 @@ static id<SHDescriptor> SHMakeDescriptor(NSString *name, uint32_t width, uint32_
     descriptor.sizeInMillimeters = millimeters;
     descriptor.maxPixelsWide = width * 2;
     descriptor.maxPixelsHigh = height * 2;
-    // sRGB primaries, D65 white.
-    descriptor.redPrimary = CGPointMake(0.640, 0.330);
-    descriptor.greenPrimary = CGPointMake(0.300, 0.600);
-    descriptor.bluePrimary = CGPointMake(0.150, 0.060);
-    descriptor.whitePoint = CGPointMake(0.3127, 0.3290);
     return descriptor;
 }
 
@@ -132,6 +127,10 @@ static id<SHSettings> SHMakeSettings(uint32_t width, uint32_t height, double ref
                       height:(uint32_t)height
                  refreshRate:(double)refreshRate
            sizeInMillimeters:(CGSize)sizeInMillimeters
+                         red:(CGPoint)red
+                       green:(CGPoint)green
+                        blue:(CGPoint)blue
+                       white:(CGPoint)white
                        error:(NSError **)error {
     if (!(self = [super init])) return nil;
 
@@ -140,7 +139,11 @@ static id<SHSettings> SHMakeSettings(uint32_t width, uint32_t height, double ref
         @try {
             // Drain temporaries now, so releasing this object really removes the display.
             @autoreleasepool {
-                id descriptor = SHMakeDescriptor(name, width, height, sizeInMillimeters);
+                id<SHDescriptor> descriptor = SHMakeDescriptor(name, width, height, sizeInMillimeters);
+                descriptor.redPrimary = red;
+                descriptor.greenPrimary = green;
+                descriptor.bluePrimary = blue;
+                descriptor.whitePoint = white;
                 id display = [(id<SHDisplay>)[NSClassFromString(kDisplay) alloc] initWithDescriptor:descriptor];
                 if (display == nil) {
                     problem = SHText(@"macOS từ chối tạo màn ảo.", @"macOS refused to create the virtual display.");

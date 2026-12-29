@@ -2,6 +2,8 @@ import Foundation
 
 public enum ShortcutAction: String, CaseIterable, Sendable {
     case toggle, nextFavorite, previousFavorite
+    // Not set until the user picks keys, so they never clash with another app's.
+    case brighter, darker, louder, quieter
 }
 
 /// A global keyboard shortcut.
