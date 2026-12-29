@@ -100,4 +100,11 @@ final class ModeSelectionTests: XCTestCase {
         Language.$override.withValue(.vietnamese) { XCTAssertEqual(ModeSelection.rateLabel(0), "không rõ Hz") }
         Language.$override.withValue(.english) { XCTAssertEqual(ModeSelection.rateLabel(0), "unknown Hz") }
     }
+
+    func testRateReadingNamesTheMonitorOnlyWhenItDiffers() {
+        XCTAssertEqual(ModeSelection.rateReading(picture: 180, monitor: 180), "180 Hz")
+        XCTAssertEqual(ModeSelection.rateReading(picture: 60, monitor: nil), "60 Hz")
+        let differing = ModeSelection.rateReading(picture: 60, monitor: 180)
+        XCTAssertTrue(differing.hasPrefix("60 Hz (") && differing.contains("180 Hz"), differing)
+    }
 }

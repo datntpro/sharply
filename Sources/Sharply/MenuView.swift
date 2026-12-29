@@ -104,7 +104,7 @@ struct MenuView: View {
 
     private func readings(_ mode: DisplayMode) -> String {
         let frame = tr("Khung", "Frame") + " \(mode.pixels.label)"
-        let rate = model.live.panel.map { ModeSelection.rateLabel($0.refreshRate) }
+        let rate = ModeSelection.rateReading(picture: mode.refreshRate, monitor: model.live.panel?.refreshRate)
         let measured = model.measuredRate.map { rate in
             tr("đo được \(Int(rate.rounded())) khung/giây", "measured \(Int(rate.rounded())) fps")
         }

@@ -83,6 +83,12 @@ public enum ModeSelection {
         return abs(rate - rate.rounded()) < 0.005 ? "\(Int(rate.rounded())) Hz" : String(format: "%.2f Hz", rate)
     }
 
+    /// The rate of the picture, plus the monitor's own rate when macOS runs it at a different one.
+    public static func rateReading(picture: Double, monitor: Double?) -> String {
+        guard let monitor, abs(monitor - picture) >= 0.5 else { return rateLabel(picture) }
+        return rateLabel(picture) + tr(" (màn quét \(rateLabel(monitor)))", " (monitor at \(rateLabel(monitor)))")
+    }
+
     private static func closest(to rate: Double, in modes: [DisplayMode]) -> DisplayMode? {
         modes.min { abs($0.refreshRate - rate) < abs($1.refreshRate - rate) }
     }
