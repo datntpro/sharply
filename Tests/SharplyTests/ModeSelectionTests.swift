@@ -39,6 +39,26 @@ final class ModeSelectionTests: XCTestCase {
         }
     }
 
+    func testStartsModerately() {
+        XCTAssertEqual(ModeSelection.startingSize(in: ModeSelection.sliderSizes(for: panel)), PixelSize(2752, 1152))
+        XCTAssertEqual(ModeSelection.startingSize(in: ModeSelection.sliderSizes(for: PixelSize(3840, 2160))), PixelSize(3072, 1728))
+        XCTAssertNil(ModeSelection.startingSize(in: []))
+        XCTAssertEqual(ModeSelection.startingRate(in: [180, 165, 144, 120, 100, 60]), 60)
+        XCTAssertEqual(ModeSelection.startingRate(in: [59.94, 50, 30]), 59.94)
+        XCTAssertEqual(ModeSelection.startingRate(in: [144, 75]), 75)
+    }
+
+    func testHeavySetups() {
+        func isHeavy(_ width: Int, _ height: Int, _ rate: Double) -> Bool {
+            ModeSelection.isHeavy(HiDPIConfig(PixelSize(width, height), rate))
+        }
+        XCTAssertFalse(isHeavy(2752, 1152, 60))
+        XCTAssertFalse(isHeavy(3008, 1260, 60))
+        XCTAssertTrue(isHeavy(2752, 1152, 180))
+        XCTAssertTrue(isHeavy(3440, 1440, 60))
+        XCTAssertTrue(isHeavy(3440, 1440, 180))
+    }
+
     func testPanelSizePrefersNativeOverLargerModes() {
         let bigger = DisplayMode(id: 99, size: PixelSize(3840, 2160), pixels: PixelSize(3840, 2160), refreshRate: 60)
         XCTAssertEqual(ModeSelection.panelSize(in: modes + [bigger]), panel)

@@ -30,6 +30,39 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(SettingsStore(load: { Data("{}".utf8) }).settings, AppSettings())
     }
 
+    func testOneDamagedProfileDoesNotTakeTheRestWithIt() throws {
+        let json = """
+        {"reappliesAutomatically": false,
+         "shortcuts": {"toggle": {"keyCode": 2, "modifiers": 256, "key": "D"}, "nextFavorite": 5},
+         "displays": {
+          "good": {"name": "Good", "isOn": true, "kept": {"width": 2752, "height": 1152, "refreshRate": 180},
+                   "trusted": [{"width": 2752, "height": 1152, "refreshRate": 180}], "favorites": []},
+          "partial": {"name": "Partial", "favorites": [{"width": 2752, "height": 1152, "refreshRate": 180}, {"width": "x"}]},
+          "broken": 7}}
+        """
+        let store = SettingsStore(load: { Data(json.utf8) })
+        XCTAssertFalse(store.settings.reappliesAutomatically)
+        XCTAssertEqual(store.settings.shortcut(for: .toggle)?.keyCode, 2)
+        XCTAssertEqual(store.settings.shortcut(for: .nextFavorite), Shortcut.defaults["nextFavorite"])
+        XCTAssertEqual(store.profile("good")?.kept, config)
+        XCTAssertEqual(store.profile("good")?.isOn, true)
+        XCTAssertEqual(store.profile("partial")?.favorites, [config])
+        XCTAssertEqual(store.profile("partial")?.isOn, false)
+        XCTAssertNil(store.profile("broken"))
+    }
+
+    func testDamagedDataIsBackedUpBeforeItIsOverwritten() {
+        let damaged = Data(#"{"displays": {"a": 1}}"#.utf8)
+        for (data, isDamaged) in [(damaged, true), (Data("junk".utf8), true), (Data(#"{"displays": {"a": {}}}"#.utf8), false)] {
+            var disk = data
+            var backup: Data?
+            let store = SettingsStore(load: { disk }, save: { disk = $0 }, backUp: { backup = $0 })
+            store.update { $0.reappliesAutomatically = false }
+            XCTAssertNotEqual(disk, data)
+            XCTAssertEqual(backup, isDamaged ? data : nil)
+        }
+    }
+
     func testFavoriteOrderAndLimit() {
         var profile = DisplayProfile(name: "x")
         XCTAssertNil(profile.favorite(after: nil, step: 1))

@@ -34,6 +34,24 @@ public enum ModeSelection {
             .sorted { $0.width < $1.width }
     }
 
+    /// A gentle first choice: about 80% of the panel, where text is clearly smoother.
+    public static func startingSize(in sizes: [PixelSize]) -> PixelSize? {
+        guard let largest = sizes.map(\.width).max() else { return nil }
+        let wanted = Double(largest) * 0.8
+        return sizes.min { abs(Double($0.width) - wanted) < abs(Double($1.width) - wanted) }
+    }
+
+    /// The fastest rate up to 60 Hz, or the slowest one if all are faster.
+    public static func startingRate(in rates: [Double]) -> Double? {
+        rates.filter { $0 <= 60.01 }.max() ?? rates.min()
+    }
+
+    /// More pixels per second than a 6K display at 60 Hz, or a frame wider than one.
+    public static func isHeavy(_ config: HiDPIConfig) -> Bool {
+        let frame = config.size.doubled
+        return frame.width > 6016 || Double(frame.width * frame.height) * config.refreshRate > 6016 * 3384 * 60.5
+    }
+
     /// Refresh rates the panel offers at its native size, fastest first.
     public static func refreshRates(in modes: [DisplayMode], panel: PixelSize) -> [Double] {
         let rates = modes

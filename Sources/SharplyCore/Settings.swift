@@ -38,6 +38,15 @@ public struct DisplayProfile: Codable, Equatable, Sendable {
         isOn = true
     }
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = values.lenient(String.self, .name) ?? tr("Màn hình", "Display")
+        kept = values.lenient(HiDPIConfig.self, .kept)
+        isOn = values.lenient(Bool.self, .isOn) ?? false
+        trusted = Set(values.lenient([Lenient<HiDPIConfig>].self, .trusted)?.compactMap(\.value) ?? [])
+        favorites = values.lenient([Lenient<HiDPIConfig>].self, .favorites)?.compactMap(\.value) ?? []
+    }
+
     /// Returns false when the list is full.
     public mutating func toggleFavorite(_ config: HiDPIConfig) -> Bool {
         if let index = favorites.firstIndex(of: config) {
@@ -65,18 +74,55 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var shortcuts = Shortcut.defaults
     /// Bring kept setups back after launch, sleep and replugging.
     public var reappliesAutomatically = true
-    /// The display being set up automatically right now. Still present at launch only if the
-    /// previous run ended badly while doing that.
+    /// The display HiDPI is being used on right now. Still present at launch only if the previous run
+    /// ended without putting that display back.
     public var unfinishedDisplay: String?
 
     public init() {}
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        displays = try values.decodeIfPresent([String: DisplayProfile].self, forKey: .displays) ?? [:]
-        shortcuts = try values.decodeIfPresent([String: Shortcut].self, forKey: .shortcuts) ?? Shortcut.defaults
-        reappliesAutomatically = try values.decodeIfPresent(Bool.self, forKey: .reappliesAutomatically) ?? true
-        unfinishedDisplay = try values.decodeIfPresent(String.self, forKey: .unfinishedDisplay)
+        displays = values.lenient([String: Lenient<DisplayProfile>].self, .displays)?.compactMapValues(\.value) ?? [:]
+        if let saved = values.lenient([String: Lenient<Shortcut>].self, .shortcuts) {
+            // A missing shortcut was removed on purpose; a damaged one goes back to its default.
+            shortcuts = saved.reduce(into: [:]) { $0[$1.key] = $1.value.value ?? Shortcut.defaults[$1.key] }
+        }
+        reappliesAutomatically = values.lenient(Bool.self, .reappliesAutomatically) ?? true
+        unfinishedDisplay = values.lenient(String.self, .unfinishedDisplay)
+    }
+
+    /// Reads whatever can be read. `isDamaged` tells whether something had to be left out;
+    /// parts that are merely absent, as in settings from an older version, do not count.
+    static func read(_ data: Data) -> (settings: AppSettings, isDamaged: Bool) {
+        let damage = Damage()
+        let decoder = JSONDecoder()
+        decoder.userInfo[.damage] = damage
+        guard let settings = try? decoder.decode(AppSettings.self, from: data) else { return (AppSettings(), true) }
+        return (settings, damage.isFound)
+    }
+}
+
+/// Notes that a value could not be read. Lives only during one synchronous decoding.
+private final class Damage: @unchecked Sendable { var isFound = false }
+
+extension CodingUserInfoKey {
+    fileprivate static let damage = CodingUserInfoKey(rawValue: "damage")!
+}
+
+/// A value that becomes nil instead of making everything around it unreadable.
+private struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+        if value == nil { (decoder.userInfo[.damage] as? Damage)?.isFound = true }
+    }
+}
+
+extension KeyedDecodingContainer {
+    fileprivate func lenient<Value: Decodable>(_ type: Value.Type, _ key: Key) -> Value? {
+        guard contains(key), (try? decodeNil(forKey: key)) != true else { return nil }
+        return (try? decode(Lenient<Value>.self, forKey: key))?.value
     }
 }
 
@@ -88,16 +134,25 @@ public final class SettingsStore {
     @ObservationIgnored private let save: (Data) -> Void
 
     /// Without arguments the settings live in memory only, which is what tests want.
-    public init(load: () -> Data? = { nil }, save: @escaping (Data) -> Void = { _ in }) {
-        settings = load().flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) } ?? AppSettings()
+    /// `backUp` receives damaged data before anything can overwrite it.
+    public init(
+        load: () -> Data? = { nil }, save: @escaping (Data) -> Void = { _ in }, backUp: (Data) -> Void = { _ in }
+    ) {
         self.save = save
+        guard let data = load() else {
+            settings = AppSettings()
+            return
+        }
+        let (settings, isDamaged) = AppSettings.read(data)
+        self.settings = settings
+        if isDamaged { backUp(data) }
     }
 
     public convenience init(defaults: UserDefaults, key: String = "settings") {
         self.init(load: { defaults.data(forKey: key) }, save: {
             defaults.set($0, forKey: key)
             defaults.synchronize()
-        })
+        }, backUp: { defaults.set($0, forKey: key + ".damaged") })
     }
 
     public func update(_ change: (inout AppSettings) -> Void) {
