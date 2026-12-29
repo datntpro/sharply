@@ -119,4 +119,62 @@ final class MirrorSessionTests: XCTestCase {
         try await session.disable()
         XCTAssertNil(session.targetID)
     }
+
+    // MARK: Displays that come and go while HiDPI is on
+
+    private func moves(_ system: FakeDisplaySystem, after count: Int) -> [DisplayChange] {
+        system.changes.dropFirst(count).filter { if case .move = $0 { true } else { false } }
+    }
+
+    func testLidClosedWhileOn() async throws {
+        let (system, session) = make()
+        try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
+        let count = system.changes.count
+        system.closeLid()
+        try await session.disable()
+        XCTAssertNil(session.targetID)
+        XCTAssertEqual(system.displays().map(\.bounds.origin), [.zero])
+        XCTAssertEqual(system.current[FakeDisplaySystem.ultrawide], FakeDisplaySystem.panelModes[0])
+        XCTAssertEqual(moves(system, after: count), [])
+    }
+
+    func testTurnedOnWithLidClosedThenOpened() async throws {
+        let (system, session) = make()
+        system.closeLid()
+        try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
+        let count = system.changes.count
+        system.openLid()
+        try await session.disable()
+        XCTAssertNil(session.targetID)
+        XCTAssertEqual(moves(system, after: count), [], "the new arrangement belongs to the user")
+        XCTAssertEqual(system.displays().map(\.bounds.origin), [.zero, CGPoint(x: 1512, y: 0)])
+    }
+
+    func testAnotherMonitorAddedOrRemovedWhileOn() async throws {
+        for wasThere in [false, true] {
+            let (system, session) = make()
+            if wasThere { system.plug(FakeDisplaySystem.secondMonitor) }
+            try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
+            let count = system.changes.count
+            if wasThere {
+                system.connected.remove(FakeDisplaySystem.secondMonitor)
+            } else {
+                system.plug(FakeDisplaySystem.secondMonitor)
+            }
+            system.origins[FakeDisplaySystem.virtual] = CGPoint(x: -2752, y: 0)
+            try await session.disable()
+            XCTAssertNil(session.targetID)
+            XCTAssertEqual(moves(system, after: count), [])
+        }
+    }
+
+    func testPositionThatCannotBePutBackIsNotAFailure() async throws {
+        let (system, session) = make()
+        system.laptopShiftsOnMirror = true
+        try await session.enable(target: FakeDisplaySystem.ultrawide, size: size, refreshRate: 180)
+        system.refuseMoves = true
+        try await session.disable()
+        XCTAssertNil(session.targetID)
+        XCTAssertNil(system.mirror[FakeDisplaySystem.ultrawide])
+    }
 }

@@ -111,11 +111,16 @@ public final class MirrorSession {
         // Unplugged: nothing left to put back on it.
         guard info(id) != nil else { return forget() }
 
-        if !(await wait { self.isRestored(old) }) {
+        if !(await wait { self.isRestored(old) && self.isArranged }) {
+            // Separate steps, so a refused position cannot hold back what matters.
             let fixes = repairs(for: old, mode: oldMode)
             if !fixes.isEmpty { try? system.apply(fixes) }
-            guard await wait({ self.isRestored(old) }) else { throw MirrorError.notRestored }
+            let moves = self.moves
+            if !moves.isEmpty { try? system.apply(moves) }
+            await wait { self.isRestored(old) && self.isArranged }
         }
+        // A display in another place is a nuisance, not a broken picture, so it never counts as failure.
+        guard isRestored(old) else { throw MirrorError.notRestored }
         forget()
     }
 
@@ -134,27 +139,31 @@ public final class MirrorSession {
         return mode.size == size && mode.pixels == size.doubled
     }
 
+    /// The picture is back: no mirror, and the mode the user had.
     private func isRestored(_ old: DisplayInfo) -> Bool {
         guard let now = info(old.id), let mode = now.mode, let oldMode = old.mode else { return false }
         return now.mirrorSource == nil && mode.looksLike(oldMode)
-            && before.allSatisfy { was in
-                guard let current = info(was.id) else { return true }
-                return current.bounds.origin == was.bounds.origin
-            }
     }
 
-    /// Only positions are put back on other displays, and only if they moved. Their modes are never set.
+    private var isArranged: Bool { moves.isEmpty }
+
     private func repairs(for old: DisplayInfo, mode: DisplayMode) -> [DisplayChange] {
+        guard let now = info(old.id) else { return [] }
         var changes: [DisplayChange] = []
-        if let now = info(old.id) {
-            if now.mirrorSource != nil { changes.append(.stopMirroring(old.id)) }
-            if now.mode?.looksLike(mode) != true { changes.append(.setMode(old.id, mode)) }
-        }
-        for was in before {
-            guard let now = info(was.id), now.bounds.origin != was.bounds.origin else { continue }
-            changes.append(.move(was.id, x: Int(was.bounds.minX), y: Int(was.bounds.minY)))
-        }
+        if now.mirrorSource != nil { changes.append(.stopMirroring(old.id)) }
+        if now.mode?.looksLike(mode) != true { changes.append(.setMode(old.id, mode)) }
         return changes
+    }
+
+    /// What it takes to put every display back in its old place. If a display came or went in the meantime,
+    /// for example because the lid was closed, the old places no longer apply and macOS's own stay.
+    private var moves: [DisplayChange] {
+        let now = system.displays().filter { $0.id != virtualID }
+        guard Set(now.map(\.id)) == Set(before.map(\.id)) else { return [] }
+        return before.compactMap { was in
+            guard now.first(where: { $0.id == was.id })?.bounds.origin != was.bounds.origin else { return nil }
+            return .move(was.id, x: Int(was.bounds.minX), y: Int(was.bounds.minY))
+        }
     }
 
     private func forget() {
